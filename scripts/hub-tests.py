@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""No AppKit: validate CLI and run real tab clients against a fake Unix hub.
+Fixtures are retained so this harness never deletes files or touches a live hub.
+"""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+binary = str(Path(sys.argv[1] if len(sys.argv) > 1 else './webview-cli').resolve())
+root = Path(tempfile.mkdtemp(prefix='wvcli-tests-', dir='/tmp'))
+import atexit, shutil
+atexit.register(shutil.rmtree, root, ignore_errors=True)
+
+
+def run(args, env=None):
+    return subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=8)
+
+
+for args in [ ['--tab', '--markdown', 'x'], ['--tab'], ['--tab', 'https://example.com'],
+              ['--tab', '--a2ui'], ['--tab', '--editor'], ['--tab', '--folder'],
+              ['--tab', '--url', 'https://example.com', '--markdown'] ]:
+    p = run(args)
+    assert p.returncode == 3, (args, p)
+    assert json.loads(p.stdout) == {'status': 'error', 'message': '--tab requires --url'}
+    assert len(p.stdout.splitlines()) == 1
+help_result = run(['--help'])
+assert help_result.returncode == 0
+assert '--tab' in help_result.stderr and '--session' in help_result.stderr
+assert 'Internal' in help_result.stderr
+for url in ['agent://host/a', 'javascript:alert(1)', 'https://', 'nonsense', 'file://']:
+    p = run(['--tab', '--url', url])
+    assert p.returncode == 3 and json.loads(p.stdout)['status'] == 'error'
+p = run(['--url', 'https://example.com', '--session', 'x'])
+assert p.returncode == 3 and json.loads(p.stdout) == {'status': 'error', 'message': '--session requires --tab'}, p
+print('PASS: tab mode validation, supported URL schemes, help (no GUI)', flush=True)
+
+# Per-case TMPDIR means tests cannot connect to the user's hub or spawn a real one.
+cases = [
+    ('completed', {'type': 'result', 'status': 'completed', 'data': {'choice': '✓', 'list': [1, None]}}, 0),
+    ('scalar', {'type': 'result', 'status': 'completed', 'data': 'a\nquoted "value"'}, 0),
+    ('null', {'type': 'result', 'status': 'completed', 'data': None}, 0),
+    ('cancelled', {'type': 'result', 'status': 'cancelled'}, 1),
+    ('timeout', {'type': 'result', 'status': 'timeout'}, 2),
+    ('error', {'type': 'result', 'status': 'error', 'message': 'failed to load'}, 3),
+    ('unknown', {'type': 'result', 'status': 'surprise'}, 3),
+    ('bad-type', {'type': 'open', 'status': 'completed'}, 3),
+    ('bad-json', b'not json\n', 3),
+    ('eof', b'', 3),
+    ('file-defaults', {'type': 'result', 'status': 'cancelled'}, 1),
+]
+for i, (name, result, code) in enumerate(cases):
+    temp = root / str(i)
+    directory = temp / f'wvcli-{os.getuid()}'
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / 'hub.sock'))
+    server.listen(1)
+    received = []
+    failures = []
+
+    def serve():
+        try:
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(8)
+                stream = connection.makefile('rb')
+                received.append(json.loads(stream.readline()))
+                payload = result if isinstance(result, bytes) else (json.dumps(result, ensure_ascii=False) + '\n').encode()
+                # Fragment the frame, including inside UTF-8 codepoints.
+                for byte in payload:
+                    connection.sendall(bytes([byte]))
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    env = dict(os.environ, TMPDIR=str(temp))
+    session = 'agent "A" 日本語'
+    args = ['--tab', '--url', 'https://example.com/path?q=1#fragment', '--session', session,
+            '--title', 'Review', '--timeout', '17', '--width', '1200', '--height', '900']
+    if name == 'file-defaults':
+        args = ['--tab', '--url', 'file:///tmp/a%20b.html#part', '--timeout', '-1']
+    p = run(args, env)
+    thread.join(9)
+    assert not thread.is_alive() and not failures, failures
+    assert p.returncode == code, (name, p)
+    assert len(p.stdout.splitlines()) == 1, (name, p)
+    output = json.loads(p.stdout)
+    if isinstance(result, dict) and result.get('type') == 'result' and result['status'] in ['completed', 'cancelled', 'timeout', 'error']:
+        assert output == {k: v for k, v in result.items() if k != 'type'}, (name, output)
+    else:
+        assert output['status'] == 'error', (name, output)
+    request = received[0]
+    expected = {'type': 'open', 'url': 'https://example.com/path?q=1#fragment',
+                       'session': session, 'key': session + '\0https://example.com/path?q=1',
+                       'title': 'Review', 'timeout': 17, 'width': 1200, 'height': 900}
+    if name == 'file-defaults':
+        default_session = Path.cwd().name
+        expected = {'type': 'open', 'url': 'file:///tmp/a%20b.html#part', 'session': default_session,
+                    'key': default_session + '\0file:///tmp/a%20b.html', 'title': 'webview-cli',
+                    'timeout': 0, 'width': 1180, 'height': 860}
+    assert request == expected, request
+print('PASS: Unix client matrix: fragmented frames, Unicode, scalar/null data, all exits, malformed frames, EOF', flush=True)
+
+# Refuse unsafe preexisting directories rather than using or changing them.
+for mode in [0o755, 0o777]:
+    temp = root / f'unsafe-{mode}'
+    directory = temp / f'wvcli-{os.getuid()}'
+    directory.mkdir(parents=True)
+    directory.chmod(mode)
+    p = run(['--tab', '--url', 'file:///tmp/test.html'], dict(os.environ, TMPDIR=str(temp)))
+    assert p.returncode == 3 and 'Unsafe hub directory' in json.loads(p.stdout)['message']
+    assert directory.stat().st_mode & 0o777 == mode
+symlink_temp = root / 'symlink'
+symlink_temp.mkdir()
+(symlink_temp / f'wvcli-{os.getuid()}').symlink_to(root / '0' / f'wvcli-{os.getuid()}')
+p = run(['--tab', '--url', 'https://example.com'], dict(os.environ, TMPDIR=str(symlink_temp)))
+assert p.returncode == 3 and 'Unsafe hub directory' in json.loads(p.stdout)['message']
+print('PASS: unsafe directory modes and symlink rejected without starting AppKit', flush=True)
+print('All hub non-GUI tests pass', flush=True)

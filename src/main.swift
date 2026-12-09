@@ -1,9 +1,17 @@
 import AppKit
 import WebKit
+import Darwin
 
 // MARK: - CLI Argument Parsing
 
 struct Config {
+    var tab = false
+    var hub = false
+    var explicitURL = false
+    var sessionGiven = false
+    var session = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
+    var hubWidth = 1180
+    var hubHeight = 860
     var url: String = ""
     var title: String = "webview-cli"
     var width: Int = 1024
@@ -29,7 +37,13 @@ func parseArgs() -> Config? {
     var i = 1
     while i < args.count {
         switch args[i] {
+        case "--tab": config.tab = true
+        case "--hub": config.hub = true
+        case "--session":
+            i += 1; guard i < args.count else { return nil }
+            config.session = args[i]; config.sessionGiven = true
         case "--url":
+            config.explicitURL = true
             i += 1; guard i < args.count else { return nil }
             config.url = args[i]
         case "--title":
@@ -38,9 +52,11 @@ func parseArgs() -> Config? {
         case "--width":
             i += 1; guard i < args.count else { return nil }
             config.width = Int(args[i]) ?? 1024
+            config.hubWidth = config.width
         case "--height":
             i += 1; guard i < args.count else { return nil }
             config.height = Int(args[i]) ?? 768
+            config.hubHeight = config.height
         case "--timeout":
             i += 1; guard i < args.count else { return nil }
             config.timeout = Int(args[i]) ?? 0
@@ -89,6 +105,16 @@ func parseArgs() -> Config? {
         i += 1
     }
 
+    if config.tab && (!config.explicitURL || config.url.isEmpty || config.a2ui || config.markdownMode || config.folderMode || config.editorMode || config.hub) {
+        emitResult(status: "error", message: "--tab requires --url")
+        exit(3)
+    }
+    if config.hub { return config }
+    if config.sessionGiven && !config.tab {
+        emitResult(status: "error", message: "--session requires --tab")
+        exit(3)
+    }
+
     // Validate mutual exclusion
     let modeCount = [config.a2ui, config.markdownMode, config.folderMode, config.editorMode].filter { $0 }.count
     if modeCount > 1 {
@@ -125,7 +151,11 @@ func printUsage() {
                          tree, syntax highlighting, markdown preview + link
                          following. Edits save to disk in place.
 
+      --hub              Internal: shared window daemon
+
     Options:
+      --tab              Open --url in the shared tabbed window
+      --session <name>   Tab session label (default: current directory basename)
       --title <title>    Window title (default: "webview-cli")
       --width <px>       Window width (default: 1024)
       --height <px>      Window height (default: 768)
@@ -3021,6 +3051,558 @@ let editorJS = #"""
 """#
 
 
+// MARK: - Shared window transport
+
+func hubDirectory() throws -> String {
+    let suffix = "wvcli-\(getuid())"
+    let temp = ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp"
+    var dir = URL(fileURLWithPath: temp).appendingPathComponent(suffix).path
+    if (dir + "/hub.sock").utf8.count >= 104 { dir = "/tmp/" + suffix }
+    if mkdir(dir, 0o700) != 0 && errno != EEXIST { throw POSIXError(.EACCES) }
+    var st = stat()
+    guard lstat(dir, &st) == 0, st.st_uid == getuid(),
+          st.st_mode & S_IFMT == S_IFDIR, st.st_mode & 0o777 == 0o700 else {
+        throw NSError(domain: "hub", code: 3, userInfo: [NSLocalizedDescriptionKey: "Unsafe hub directory: \(dir) (requires owner uid and mode 0700)"])
+    }
+    return dir
+}
+
+func hubAddress<T>(_ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> T) -> T {
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of: &address.sun_path) { bytes in
+        bytes.copyBytes(from: Array(path.utf8) + [0])
+    }
+    return withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { body($0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+}
+
+func hubSocket() -> Int32 {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    var one: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one)))
+    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    return fd
+}
+
+func hubConnect(_ path: String) -> Int32 {
+    let fd = hubSocket()
+    if hubAddress(path, { Darwin.connect(fd, $0, $1) }) == 0 { return fd }
+    let saved = errno
+    close(fd)
+    errno = saved
+    return -1
+}
+
+func hubWrite(_ fd: Int32, _ object: [String: Any]) -> Bool {
+    guard var data = try? JSONSerialization.data(withJSONObject: object) else { return false }
+    data.append(10)
+    return data.withUnsafeBytes { bytes in
+        var offset = 0
+        while offset < bytes.count {
+            let n = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { return false }
+            offset += n
+        }
+        return true
+    }
+}
+
+// One framing implementation for both peers; capped to avoid unbounded malformed input.
+func hubReadLine(_ fd: Int32) -> [String: Any]? {
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 8192)
+    while data.count <= 4 * 1024 * 1024 {
+        let n = read(fd, &buffer, buffer.count)
+        if n < 0 && errno == EINTR { continue }
+        guard n > 0 else { return nil }
+        let chunk = buffer.prefix(n)
+        if let newline = chunk.firstIndex(of: 10) {
+            data.append(contentsOf: chunk.prefix(newline))
+            guard data.count <= 4 * 1024 * 1024 else { return nil }
+            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        data.append(contentsOf: chunk)
+    }
+    return nil
+}
+
+func hubKey(session: String, url: URL) -> String {
+    session + "\0" + hubDocument(url)
+}
+
+func hubDocument(_ url: URL) -> String {
+    var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+    parts.fragment = nil
+    return parts.string ?? url.absoluteString
+}
+
+func hubURL(_ value: String) -> URL? {
+    guard !value.contains("\0"), let url = URL(string: value),
+          let scheme = url.scheme?.lowercased(), ["file", "http", "https"].contains(scheme),
+          scheme == "file" ? !url.path.isEmpty : !(url.host ?? "").isEmpty else { return nil }
+    return url
+}
+
+// A lock serializes stale-socket cleanup and hub ownership, including concurrent startup.
+func hubLock(_ dir: String) -> Int32 {
+    let fd = Darwin.open(dir + "/hub.lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    var st = stat()
+    guard fd >= 0, fstat(fd, &st) == 0, st.st_uid == getuid(), st.st_mode & S_IFMT == S_IFREG,
+          flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        if fd >= 0 { close(fd) }
+        return -1
+    }
+    return fd
+}
+
+func spawnHub(_ dir: String) throws {
+    signal(SIGCHLD, SIG_IGN) // Reap concurrent-startup losers while this client waits.
+    var actions: posix_spawn_file_actions_t?
+    var attrs: posix_spawnattr_t?
+    posix_spawn_file_actions_init(&actions)
+    posix_spawnattr_init(&attrs)
+    defer { posix_spawn_file_actions_destroy(&actions); posix_spawnattr_destroy(&attrs) }
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, dir + "/hub.log", O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, 0o600)
+    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO)
+    // Darwin's SETSID flag detaches from the shell's controlling terminal/session.
+    posix_spawnattr_setflags(&attrs, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+    let executable = Bundle.main.executableURL?.resolvingSymlinksInPath().path
+        ?? URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+    let argv = [strdup(executable), strdup("--hub"), nil]
+    defer { for arg in argv { free(arg) } }
+    var pid: pid_t = 0
+    let rc = argv.withUnsafeBufferPointer { posix_spawn(&pid, executable, &actions, &attrs, $0.baseAddress!, environ) }
+    if rc != 0 { throw POSIXError(POSIXErrorCode(rawValue: rc) ?? .EIO) }
+}
+
+func runHubClient(_ config: Config) -> Never {
+    func fail(_ message: String) -> Never { emitResult(status: "error", message: message); exit(3) }
+    guard let url = hubURL(config.url) else { fail("--tab requires a file:// or http(s):// URL") }
+    do {
+        let dir = try hubDirectory()
+        let path = dir + "/hub.sock"
+        var fd = hubConnect(path)
+        // Spawn only while holding the lock. If another process holds it (a hub starting up, or one
+        // shutting down after closing its listener), keep polling and retry the lock until it frees.
+        for _ in 0..<50 where fd < 0 {
+            let err = errno
+            guard err == ENOENT || err == ECONNREFUSED else { fail("Cannot connect to hub: \(String(cString: strerror(err)))") }
+            let lock = hubLock(dir)
+            if lock >= 0 {
+                // Recheck under the lock: a hub could have become live after our last connect.
+                fd = hubConnect(path)
+                if fd >= 0 { close(lock); break }
+                if errno == ECONNREFUSED { unlink(path) }
+                close(lock)
+                try spawnHub(dir)
+            }
+            usleep(100_000)
+            fd = hubConnect(path)
+        }
+        guard fd >= 0 else { fail("Hub did not accept connections within 5 seconds; see \(dir)/hub.log") }
+        defer { close(fd) }
+        let request: [String: Any] = ["type": "open", "url": url.absoluteString, "title": config.title,
+            "session": config.session, "timeout": max(0, config.timeout), "key": hubKey(session: config.session, url: url),
+            "width": config.hubWidth, "height": config.hubHeight]
+        guard hubWrite(fd, request), let result = hubReadLine(fd), result["type"] as? String == "result",
+              let status = result["status"] as? String, let code = ["completed": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
+            fail("Hub disconnected without a valid result")
+        }
+        emitResult(status: status, data: result["data"], message: result["message"] as? String)
+        exit(Int32(code))
+    } catch { fail(error.localizedDescription) }
+}
+
+final class HubPeer {
+    let fd: Int32
+    var finished = false // main queue only; read/write workers never inspect this
+    init(_ fd: Int32) { self.fd = fd }
+    func finish(_ status: String, data: Any? = nil, message: String? = nil) {
+        guard !finished else { return }
+        finished = true
+        var result: [String: Any] = ["type": "result", "status": status]
+        result["data"] = data
+        result["message"] = message
+        // Bound slow/non-reading clients without blocking AppKit. The reader owns close().
+        let writeFD = dup(fd)
+        guard writeFD >= 0 else { shutdown(fd, SHUT_RDWR); return }
+        _ = fcntl(writeFD, F_SETFD, FD_CLOEXEC)
+        DispatchQueue.global().async {
+            var limit = timeval(tv_sec: 2, tv_usec: 0)
+            setsockopt(writeFD, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
+            _ = hubWrite(writeFD, result)
+            shutdown(writeFD, SHUT_RDWR)
+            close(writeFD)
+        }
+    }
+}
+
+// MARK: - Shared window tabs
+
+final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    weak var hub: HubCoordinator?
+    let key: String
+    let session: String
+    var url: URL
+    var title: String
+    var state = ""
+    var unread = true
+    var peer: HubPeer?
+    var timer: Timer?
+    var webView: WKWebView!
+    var navigation: WKNavigation?
+    var titleObservation: NSKeyValueObservation?
+    var banner = ""
+    var allowInitialNavigation = true
+    var acceptingMessages = false
+    init(hub: HubCoordinator, key: String, session: String, url: URL, title: String) {
+        self.hub = hub; self.key = key; self.session = session; self.url = url; self.title = title
+        super.init()
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        for name in ["complete", "ready", "openExternal"] { config.userContentController.add(self, name: name) }
+        config.userContentController.addUserScript(WKUserScript(source: """
+        window.onerror = function(msg,url,line,col) {
+          window.webkit.messageHandlers.complete.postMessage({__webview_cli_error:true,message:String(msg),url:url,line:line,col:col});
+          return false;
+        };
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] view, _ in
+            guard let self = self, let title = view.title, !title.isEmpty else { return }
+            self.title = title; self.hub?.refresh()
+        }
+    }
+    func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
+        finish("cancelled")
+        self.peer = peer; self.url = url
+        title = request["title"] as? String ?? "webview-cli"
+        state = ""; banner = ""; unread = true
+        acceptingMessages = false; allowInitialNavigation = true
+        webView.stopLoading()
+        // Recreate the document even on same-URL reopen, bypassing cached edited files.
+        if url.isFileURL {
+            navigation = webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        }
+        if let seconds = request["timeout"] as? Int, seconds > 0 {
+            timer = Timer.scheduledTimer(withTimeInterval: Double(seconds), repeats: false) { [weak self] _ in
+                self?.finish("timeout"); self?.state = "⏱ timed out"; self?.hub?.refresh()
+            }
+        }
+    }
+    func finish(_ status: String, data: Any? = nil, message: String? = nil) {
+        timer?.invalidate(); timer = nil
+        peer?.finish(status, data: data, message: message); peer = nil
+    }
+    func dispose() {
+        finish("cancelled")
+        titleObservation = nil
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeAllScriptMessageHandlers()
+        webView.removeFromSuperview()
+    }
+    func showBanner(_ text: String) {
+        banner = text
+        let literal = String(data: try! JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]), encoding: .utf8)!
+        webView.evaluateJavaScript("""
+        (() => { let b=document.getElementById('__wvcli_status');
+        if(!b){b=document.createElement('div');b.id='__wvcli_status';document.documentElement.prepend(b);}
+        b.textContent=\(literal);b.style.cssText='position:sticky;top:0;z-index:2147483647;padding:8px;font:13px system-ui;background:Canvas;color:CanvasText;border-bottom:1px solid GrayText'; })()
+        """, completionHandler: nil)
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, acceptingMessages else { return }
+        switch message.name {
+        case "ready": writeStderr("[ready] \(key)")
+        case "openExternal":
+            if let body = message.body as? [String: Any], let str = body["url"] as? String,
+               let url = URL(string: str), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
+        case "complete":
+            if let body = message.body as? [String: Any], body["__webview_cli_error"] as? Bool == true {
+                writeStderr("[js-error] \(key) \(body["message"] ?? "") at \(body["url"] ?? ""):\(body["line"] ?? 0)")
+            } else if peer != nil {
+                finish("completed", data: message.body); state = "✓ sent"
+                showBanner("Sent to \(session)"); hub?.refresh()
+            } else { writeStderr("[complete ignored] \(key) \(state)") }
+        default: break
+        }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let target = action.request.url else { decisionHandler(.cancel); return }
+        let same = hubDocument(target) == hubDocument(url)
+        // Only the explicit load (and its http(s) server redirects, until it commits) and
+        // same-document fragment changes are allowed.
+        let initial = allowInitialNavigation && action.navigationType == .other &&
+            (same || ["http", "https"].contains(target.scheme?.lowercased() ?? ""))
+        let fragment = webView.url.map { hubDocument($0) == hubDocument(target) && $0.fragment != target.fragment } ?? false
+        let allowed = action.targetFrame?.isMainFrame == true &&
+            (initial || (same && fragment && (action.request.httpMethod ?? "GET") == "GET" &&
+                         (action.navigationType == .linkActivated || action.navigationType == .other)))
+        if !allowed && action.navigationType == .linkActivated && ["http", "https"].contains(target.scheme?.lowercased() ?? "") {
+            NSWorkspace.shared.open(target)
+        }
+        decisionHandler(allowed ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if navigation === self.navigation { acceptingMessages = true; allowInitialNavigation = false }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if !banner.isEmpty { showBanner(banner) }
+    }
+    func loadFailed(_ navigation: WKNavigation?, _ error: Error) {
+        guard navigation === self.navigation, (error as NSError).code != NSURLErrorCancelled else { return }
+        finish("error", message: "Failed to load: \(error.localizedDescription)")
+        state = "error"; hub?.refresh()
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(navigation, error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(navigation, error) }
+}
+
+final class HubRow: NSTableCellView {
+    let sessionLabel = NSTextField(labelWithString: "")
+    let titleLabel = NSTextField(labelWithString: "")
+    let closeButton = NSButton(title: "×", target: nil, action: nil)
+    var selected = false
+    var hovering = false
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        sessionLabel.font = .systemFont(ofSize: 11)
+        sessionLabel.textColor = .secondaryLabelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.font = .systemFont(ofSize: 13)
+        for view in [sessionLabel, titleLabel, closeButton] { addSubview(view) }
+        closeButton.isBordered = false
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layout() {
+        super.layout()
+        sessionLabel.frame = NSRect(x: 8, y: 29, width: bounds.width - 44, height: 17)
+        titleLabel.frame = NSRect(x: 8, y: 6, width: bounds.width - 44, height: 21)
+        closeButton.frame = NSRect(x: bounds.width - 30, y: 15, width: 26, height: 26)
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true; updateClose() }
+    override func mouseExited(with event: NSEvent) { hovering = false; updateClose() }
+    func updateClose() { closeButton.isHidden = !selected && !hovering }
+}
+
+final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+    let dir: String
+    let listener: Int32
+    let lock: Int32
+    var acceptSource: DispatchSourceRead?
+    var signalSources: [DispatchSourceSignal] = []
+    var peers: [Int32: HubPeer] = [:]
+    var tabs: [HubTab] = []
+    var selected: HubTab?
+    var window: NSWindow?
+    let table = NSTableView()
+    let content = NSView()
+    var monitor: Any?
+    var stopping = false
+    init(dir: String, listener: Int32, lock: Int32) { self.dir = dir; self.listener = listener; self.lock = lock }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        let item = NSMenuItem(); item.submenu = NSMenu()
+        item.submenu?.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(item)
+        let edit = NSMenuItem(); edit.submenu = NSMenu(title: "Edit")
+        for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
+            edit.submenu?.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
+        }
+        menu.addItem(edit); NSApp.mainMenu = menu
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self else { return event }
+            if event.keyCode == 53 { return nil }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags == .command {
+                if event.charactersIgnoringModifiers == "w" { if let tab = self.selected { self.closeTab(tab) }; return nil }
+                if let text = event.charactersIgnoringModifiers, let n = Int(text), (1...9).contains(n), n <= self.tabs.count {
+                    self.revealTab(self.tabs[n-1]); return nil
+                }
+            }
+            if event.keyCode == 48 && (flags == .control || flags == [.control, .shift]),
+               let tab = self.selected, let index = self.tabs.firstIndex(where: { $0 === tab }) {
+                self.revealTab(self.tabs[(index + (flags.contains(.shift) ? self.tabs.count-1 : 1)) % self.tabs.count]); return nil
+            }
+            return event
+        }
+        acceptSource = DispatchSource.makeReadSource(fileDescriptor: listener, queue: .main)
+        acceptSource?.setEventHandler { [weak self] in self?.acceptClients() }
+        acceptSource?.resume()
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in self?.stop() }
+            source.resume(); signalSources.append(source)
+        }
+    }
+    func createWindow(_ request: [String: Any]) {
+        let width = max(400, min(10000, request["width"] as? Int ?? 1180))
+        let height = max(300, min(10000, request["height"] as? Int ?? 860))
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        w.title = "webview-cli"; w.delegate = self; w.isReleasedWhenClosed = false
+        w.minSize = NSSize(width: 400, height: 300); w.center()
+        let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thin
+        let scroll = NSScrollView(); scroll.hasVerticalScroller = true
+        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("tabs")))
+        table.frame = NSRect(x: 0, y: 0, width: 240, height: height)
+        table.autoresizingMask = [.width]
+        table.headerView = nil; table.rowHeight = 56; table.dataSource = self; table.delegate = self
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        scroll.documentView = table
+        split.addArrangedSubview(scroll); split.addArrangedSubview(content)
+        split.frame = w.contentView!.bounds
+        split.autoresizingMask = [.width, .height]
+        w.contentView = split; split.adjustSubviews(); split.setPosition(240, ofDividerAt: 0)
+        window = w
+    }
+    func acceptClients() {
+        while true {
+            let fd = accept(listener, nil, nil)
+            if fd < 0 { return }
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            // BSD sockets inherit O_NONBLOCK from the listener; the reader below expects blocking reads.
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
+            var one: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one)))
+            let peer = HubPeer(fd); peers[fd] = peer
+            DispatchQueue.global().async { [weak self] in
+                var limit = timeval(tv_sec: 5, tv_usec: 0)
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
+                let request = hubReadLine(fd)
+                DispatchQueue.main.async { self?.openTab(request, peer: peer) }
+                limit.tv_sec = 0
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
+                var byte: UInt8 = 0
+                // Wait for EOF. No further client frames are valid.
+                while true {
+                    let n = read(fd, &byte, 1)
+                    if n < 0 && errno == EINTR { continue }
+                    if n <= 0 { break }
+                }
+                // Result writes use a duplicate; main owns and closes the reader descriptor.
+                DispatchQueue.main.async { self?.disconnected(peer) }
+            }
+        }
+    }
+    func openTab(_ request: [String: Any]?, peer: HubPeer) {
+        guard !stopping, let request = request, request["type"] as? String == "open",
+              let session = request["session"] as? String, let value = request["url"] as? String,
+              let url = hubURL(value), let key = request["key"] as? String,
+              key == hubKey(session: session, url: url), request["title"] is String,
+              let timeout = request["timeout"] as? Int, timeout >= 0 else {
+            peer.finish("error", message: "Invalid open request"); return
+        }
+        if window == nil { createWindow(request) }
+        let tab: HubTab
+        if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
+        else { tab = HubTab(hub: self, key: key, session: session, url: url, title: ""); tabs.append(tab) }
+        tab.reopen(request, peer: peer, url: url)
+        revealTab(tab)
+    }
+    func disconnected(_ peer: HubPeer) {
+        guard peers[peer.fd] === peer else { return }
+        peers.removeValue(forKey: peer.fd)
+        // A pending writer owns a duplicate, so this close cannot invalidate its send.
+        close(peer.fd)
+        for tab in tabs where tab.peer === peer {
+            tab.peer = nil; tab.timer?.invalidate(); tab.timer = nil
+            tab.state = "⌁ detached"
+            tab.showBanner("This session is no longer listening: choices here will not be sent.")
+        }
+        refresh()
+    }
+    func revealTab(_ tab: HubTab) {
+        selected?.webView.removeFromSuperview()
+        selected = tab; tab.unread = false
+        tab.webView.frame = content.bounds
+        tab.webView.autoresizingMask = [.width, .height]
+        content.addSubview(tab.webView)
+        refresh()
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func refresh() {
+        table.reloadData()
+        if let selected = selected, let index = tabs.firstIndex(where: { $0 === selected }) {
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        }
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let tab = tabs[row], view = HubRow()
+        view.sessionLabel.stringValue = tab.session
+        let marker = tab.state.isEmpty ? (tab.unread ? "● " : "") : tab.state + " · "
+        view.titleLabel.stringValue = marker + tab.title
+        view.titleLabel.textColor = tab.state == "⌁ detached" ? .tertiaryLabelColor : .labelColor
+        view.sessionLabel.textColor = tab.state == "⌁ detached" ? .tertiaryLabelColor : .secondaryLabelColor
+        view.toolTip = tab.state == "⌁ detached" ? "session no longer listening" : tab.title
+        view.selected = tab === selected; view.updateClose()
+        view.closeButton.target = self; view.closeButton.action = #selector(closeRow(_:)); view.closeButton.tag = row
+        return view
+    }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        let row = table.selectedRow
+        if tabs.indices.contains(row), selected !== tabs[row] { revealTab(tabs[row]) }
+    }
+    @objc func closeRow(_ sender: NSButton) { if tabs.indices.contains(sender.tag) { closeTab(tabs[sender.tag]) } }
+    func closeTab(_ tab: HubTab) {
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        tab.dispose(); tabs.remove(at: index)
+        if tabs.isEmpty { stop(); return }
+        if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)]) } else { refresh() }
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { stop(); return .terminateCancel }
+    func stop() {
+        guard !stopping else { return }; stopping = true
+        for tab in tabs { tab.dispose() }
+        for peer in peers.values { peer.finish("cancelled") }
+        acceptSource?.cancel(); close(listener)
+        // Keep ownership until all bounded writes have completed, then remove only our socket.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) {
+            unlink(self.dir + "/hub.sock"); close(self.lock); exit(0)
+        }
+        window?.orderOut(nil)
+    }
+}
+
+func runHub() -> Never {
+    do {
+        let dir = try hubDirectory()
+        let lock = hubLock(dir)
+        guard lock >= 0 else { exit(0) }
+        let fd = hubSocket(), path = dir + "/hub.sock"
+        // Only the lock owner may clean up a stale socket.
+        let existing = hubConnect(path)
+        if existing >= 0 { close(existing); close(lock); close(fd); exit(0) }
+        if errno == ECONNREFUSED { unlink(path) }
+        guard hubAddress(path, { Darwin.bind(fd, $0, $1) }) == 0 else { close(fd); close(lock); exit(0) }
+        guard listen(fd, 32) == 0 else { unlink(path); close(fd); close(lock); exit(3) }
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        let coordinator = HubCoordinator(dir: dir, listener: fd, lock: lock)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular); app.applicationIconImage = makeAppIcon()
+        app.delegate = coordinator
+        withExtendedLifetime(coordinator) { app.run() }
+        exit(0)
+    } catch { writeStderr(error.localizedDescription); exit(3) }
+}
+
 // MARK: - Main
 
 guard let config = parseArgs() else {
@@ -3085,6 +3667,9 @@ func makeAppIcon() -> NSImage {
     img.unlockFocus()
     return img
 }
+
+if config.tab { runHubClient(config) }
+if config.hub { runHub() }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)

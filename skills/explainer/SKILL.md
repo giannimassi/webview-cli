@@ -50,7 +50,7 @@ The file also has the visual-form chooser and the text and interaction rules. Tw
 1. **H1, stated as a claim:** at most 15 words, states the verdict. Never a topic label.
 2. **Verdict strip:** the pill (`ok` / `risk` / `note`) and 2–4 KPIs, each with a unit and a comparison.
 3. **Carrying visual:** the one diagram or chart that proves the H1, with the key mark annotated.
-4. **What now:** at most 3 actions, each naming who acts. If the reader must decide, use `Kit.review` (one card per question; a single yes/no is one card with two choices).
+4. **What now:** at most 3 actions, each naming who acts. If the reader must decide, use `Kit.review` (one card per question; a single yes/no is one card with two choices). If the reader must sign off on a plan, draft or report, use `Kit.feedback` (Approve / Request changes with a comment, optional comments per section).
 
 If you can't write line 1, you don't understand the topic yet. Go back to step 2.
 
@@ -93,8 +93,10 @@ Read each PNG and fix what you see:
 Open the window in the background, so you stay responsive:
 
 ```bash
-"$S/scripts/open.sh" "$D" "<window title>"     # Claude Code: Bash run_in_background: true
+"$S/scripts/open.sh" "$D"     # Claude Code: Bash run_in_background: true
 ```
+
+With webview-cli 0.5 or later the page opens as a **tab in one shared window**, labelled with this session's name (from `EXPLAINER_SESSION`, the Claude Code job name, or the folder). Reopening the same page after editing it replaces its tab. When the user acts, the background command exits with the page's payload and you are notified: read `$D/result.json` and act on it. `EXPLAINER_WINDOW=single` forces a window of its own.
 
 The chat reply is 1–3 lines:
 - what the window shows
@@ -151,6 +153,7 @@ The full data shapes and a live example of each are in `assets/gallery.html`.
 | `status` | many items × stages, split into "waiting on you" and "waiting on others" |
 | `beforeAfter` | PR or change delta, plus the "did not change" regression guard |
 | `review` | decide item by item: preview, evidence, preselected choice, notes, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}}` (empty objects on cancel); `oneAtATime:true` for one card at a time |
+| `feedback` | sign-off: sticky footer with a comment, Approve, Request changes (needs a comment); `sections:true` adds a comment box under every h2 → `{action:"approve" or "changes", comment, comments:{heading:text}}` |
 | `glossary` | term list. Also activates hover definitions on every `<dfn data-term>` |
 | `ready()` | takes no arguments; last line of the page script: proves it ran (`ready: yes` in shot.sh) |
 

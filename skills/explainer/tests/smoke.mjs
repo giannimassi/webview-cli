@@ -10,7 +10,7 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','glossary','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
@@ -137,7 +137,7 @@ check(starter.trimEnd().split('\n').length<=80,'starter line limit');
 check(source.trimEnd().split('\n').length<=900,'JS line budget');
 check(css.trimEnd().split('\n').length<=450,'CSS line budget');
 console.log('PASS responsive coordinate scenarios: 560, 720, 1100, 1180px; ResizeObserver fallback');
-console.log(`PASS ${checks} assertions; no runtime errors; all 15 render components populated.`);
+console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length-1} render components populated.`);
 
 // Formatted numbers and {html} cells must not break totals (review finding, 2026-12-09).
 {
@@ -149,4 +149,34 @@ console.log(`PASS ${checks} assertions; no runtime errors; all 15 render compone
   d2.window.Kit.waterfall('w', {start:{label:'s',value:'1,000'}, steps:[{label:'+',value:'500'}], end:{label:'e',value:'1,500'}});
   check(!/does not tie out/i.test(d2.window.document.getElementById('w').textContent), 'waterfall accepts formatted strings');
   console.log('PASS formatted-number totals');
+}
+
+// Kit.feedback: changes needs a comment; approve posts one complete with section comments.
+{
+  const d3 = new JSDOM('<main><h2>Plan</h2><p>x</p><h2>Risks</h2><div id="f"></div></main>', {runScripts:'outside-only'});
+  const sent = [];
+  d3.window.webkit = {messageHandlers:{complete:{postMessage:b=>sent.push(JSON.parse(JSON.stringify(b)))}}};
+  d3.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d3.window.eval(source);
+  const doc = d3.window.document;
+  d3.window.Kit.feedback('f', {sections:true});
+  check(doc.querySelectorAll('.section-comment').length===2, 'feedback adds a comment box under each h2');
+  doc.querySelector('[data-changes]').click();
+  check(sent.length===0 && /comment/i.test(doc.querySelector('#f output').textContent), 'request changes without a comment is refused');
+  const box = doc.querySelectorAll('.section-comment textarea')[1]; box.value = 'too optimistic';
+  doc.querySelector('#f input').value = 'ship it';
+  doc.querySelector('#f form').dispatchEvent(new d3.window.Event('submit', {cancelable:true}));
+  check(sent.length===1 && sent[0].action==='approve' && sent[0].comment==='ship it' && sent[0].comments.Risks==='too optimistic' && !('Plan' in sent[0].comments), 'approve posts comment and section comments once');
+  check(doc.querySelector('#f button.primary').disabled, 'controls lock after sending');
+  console.log('PASS feedback bar');
+}
+
+// A second Kit.feedback call must not duplicate the section comment boxes (review finding F9).
+{
+  const d4 = new JSDOM('<main><h2>A</h2><h2>B</h2><div id="f"></div></main>', {runScripts:'outside-only'});
+  d4.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d4.window.eval(source);
+  d4.window.Kit.feedback('f', {sections:true}); d4.window.Kit.feedback('f', {sections:true});
+  check(d4.window.document.querySelectorAll('.section-comment').length===2, 'second feedback call keeps one box per h2');
+  console.log('PASS feedback re-render');
 }

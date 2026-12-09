@@ -98,5 +98,45 @@ This handles both "stdin first" and "navigation first" orderings correctly.
 ## What's intentionally missing
 
 - **No persistent state**: each invocation is isolated. Cookies, localStorage, and `WKWebsiteDataStore` are ephemeral. OAuth flows that require persisted sessions need a separate mechanism (out of scope for v0.1).
-- **No IPC beyond stdio**: no sockets, no D-Bus, no XPC. If the parent wants to stream updates, use `evaluateJavaScript` via a future `patch` command (roadmap v1.1).
+- **Single-window IPC uses stdio**. Shared-window mode adds a local Unix socket as described below.
 - **No sandboxing**: v0.1 assumes trusted agents. CSP + App Sandbox entitlements planned for v1.1.
+
+## Shared window hub
+
+`--tab` branches before NSApplication initialization. `runHubClient` validates the
+URL, obtains a private socket directory, connects (or spawns a detached `--hub`),
+sends one open frame, then waits for its result. It never creates an AppKit object.
+`runHub` binds the socket before starting AppKit, holds `hub.lock` for its lifetime,
+and starts one `.regular` application with the existing Dock icon.
+
+`HubCoordinator` owns the listener, client connections, window, native NSTableView
+sidebar and ordered tabs. It lazily creates the window for the first valid open.
+The main queue serializes tab mutations and UI work. Connection readers and
+bounded result writers run off the main queue. A duplicated write descriptor
+keeps a disconnected client's descriptor from being reused during a pending send.
+
+`HubTab` owns one WKWebView, bridge, navigation delegate, timeout and title
+observation. Each tab uses an ephemeral data store. Switching removes a webview
+from the content area but retains the instance, preserving form and scroll state.
+Disposal removes bridge handlers to break WebKit's handler retain cycle.
+`HubRow` supplies two truncated labels and a hover/selection close button using
+system colors. `revealTab(_:)` owns selection and app activation policy.
+
+Reopen cancels the old attachment and reloads the retained webview. Completion,
+timeout and disconnect release the client attachment while preserving the page.
+Bridge messages are disabled during document replacement until the new navigation
+commits. Shutdown cancels every pending peer and allows up to two seconds for
+result writes before releasing the socket and ownership lock.
+
+`make test` explicitly sets `WVCLI_TEST_NO_WINDOW=1`. This uses `runHeadlessChecks`
+for existing native input/FileService/lifecycle checks before initializing AppKit;
+it does not exercise native rendering. The jsdom harnesses exercise the embedded
+renderers, and `scripts/hub-tests.py` runs actual clients against fake Unix servers.
+`scripts/hub-transport-tests.py` compiles the transport helpers with Foundation only
+and checks framing, locks, single-result writes, SIGPIPE and detached SETSID/stdio.
+`scripts/hub-smoke.sh` is a separate desktop check for native rendering, shared
+window behavior, detached startup, replacement and client death. Test fixtures can
+be retained with `WVCLI_TEST_KEEP_FILES=1` (enabled by make); none are repository files.
+
+The build strips local symbols (`strip -x`) after compilation to keep the shared-window
+binary within the existing 500 KiB CI budget; exported symbols and runtime metadata remain.

@@ -27,6 +27,7 @@
 <section><h2>The proposed change</h2><p class="caption">Kit.beforeAfter(el, data) — compare the result and state what stays unchanged.</p><div data-component="beforeAfter" id="beforeAfter"></div></section>
 <section><h2>Next steps</h2><p class="caption">Kit.steps(el, rows) — locate the reader in an ordered workflow.</p><div data-component="steps" id="steps"></div></section>
 <section id="review-section"><h2>Review local copies</h2><p class="caption">Kit.review(el, data) — collect per-item choices and notes, with a running total.</p><div data-component="review" id="review"></div></section>
+<section id="feedback-section"><h2>Approve or request changes</h2><p class="caption">Kit.feedback(el, {sections:true}) — a sticky footer with a comment, Approve and Request changes; <code>sections</code> adds a comment box under every h2. Sends one final result.</p><div data-component="feedback" id="feedback"></div></section>
 <section><h2>Terms</h2><p class="caption">Kit.glossary(el, definitions) — define terms and enable immediate focus/hover tooltips.</p><p>A matching <abbr>MD5</abbr> verifies the copy. A <dfn data-term="cloud-only">cloud-only</dfn> file still needs a separate backup.</p><div data-component="glossary" id="glossary"></div></section>
 <section><h2>Callouts</h2><p class="caption">CSS .callout.risk|ok|note — pair an icon with a named finding.</p>
 <div class="callout risk"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z" fill="currentColor"/></svg><div><strong>Risk: one checksum differs</strong>Leave that copy in place until it is reconciled.</div></div>
@@ -66,6 +67,7 @@ const DATA = {
   glossary:{MD5:'A checksum used here to compare file contents; it is not an authenticity guarantee.','cloud-only':'Stored remotely without a full local copy.'}
 };
 Object.keys(DATA).forEach(name => Kit[name](name, DATA[name]));
+Kit.feedback('feedback', {});
 Kit.ready();
 </script>
 </body>

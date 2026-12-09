@@ -36,10 +36,13 @@ stdout gets exactly one JSON line, then the process exits.
 |---|---|---|
 | Page posted `complete` | `{"status":"completed","data":{…}}` | 0 |
 | User closed the window, pressed Escape or Cmd-Q | `{"status":"cancelled"}` | 1 |
+| Shared window (`--tab`): user closed the tab, or the same page was reopened | `{"status":"cancelled"}` | 1 |
 | `--timeout` elapsed | `{"status":"timeout"}` | 2 |
 | Load failed | `{"status":"error","message":"…"}` | 3 |
 
 For a read-only explainer, `cancelled` (exit 1) is the **normal** outcome. It means the user read it and closed it.
+
+**Shared window (`--tab`, webview-cli 0.5+).** Pages from every session open as tabs of one window owned by a background hub. Escape does nothing there (closing a tab is ⌘W or ×). After `complete` the tab stays open, marked "✓ sent". If your process dies, the tab stays readable but is marked "detached" and further clicks are not sent. `[ready]` and `[js-error]` lines go to the hub log (`$TMPDIR/wvcli-<uid>/hub.log`), not to your stderr, so self-check with `shot.sh`, which uses a window of its own.
 
 ## Running it without blocking the agent
 

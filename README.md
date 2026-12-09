@@ -203,6 +203,36 @@ Review a spec AND pick options in one window. Comments, edits, and form fields t
 
 </table>
 
+## Shared window (`--tab`)
+
+```bash
+webview-cli --tab --url file:///tmp/review.html --session payments --title "Payment review"
+webview-cli --tab --url https://example.com/report --session analytics --timeout 300
+```
+
+Each invocation waits for its own result while its page lives in a tab in one shared
+window. The sidebar shows the session (default: current directory basename), page
+title and sent, timed out or detached state. Reopening the same session and URL
+(ignoring `#fragment`) reloads that tab and cancels its previous waiting client.
+Submitting or timing out leaves the page readable; a disconnected client's tab
+shows that choices can no longer be sent.
+
+Click rows, use ⌘1…⌘9 or ⌃Tab / ⌃⇧Tab to switch, and ⌘W to close a tab.
+Escape does nothing in this mode. Closing the window or quitting cancels all
+waiting clients. The hub exits after the last tab closes. New and reopened tabs
+select themselves and bring the window forward.
+
+`--tab` requires explicit `--url` with `file://`, `http://` or `https://`.
+The first client sets `--width` / `--height` (defaults: 1180×860); `--title` and
+`--timeout` apply per tab. Without `--tab`, existing modes behave as before.
+The hub starts detached automatically; logs are in `$TMPDIR/wvcli-<uid>/hub.log`
+(or `/tmp/wvcli-<uid>/hub.log` for an overlong TMPDIR).
+
+For desktop validation, run `bash scripts/hub-smoke.sh ./webview-cli`.
+`make test` runs without windows: it checks native input, file operations and
+client/socket behavior, plus renderer behavior in jsdom. Native AppKit/WebKit
+integration is covered by the desktop smoke checklist.
+
 ## Editor mode (`--editor`)
 
 ```bash

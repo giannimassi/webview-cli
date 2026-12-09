@@ -127,6 +127,8 @@ details pre{font:13px/1.5 var(--mono);background:var(--plane);padding:12px;borde
 .decide button.primary{background:var(--lead);border-color:var(--lead);color:var(--on-lead)}
 .decide button:focus-visible,.decide input:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--lead) 55%,transparent);outline-offset:2px}
 .decide output{font-size:13px;color:var(--ink2);flex-basis:100%}
+.section-comment{margin:-4px 0 10px}.section-comment textarea{display:block;width:100%;max-width:640px;margin-top:6px;font:inherit;font-size:15px;padding:8px 10px;border:1px solid var(--axis);border-radius:8px;background:var(--bg);color:var(--ink)}
+.comment-toggle{min-height:0;font:inherit;font-size:13px;color:var(--ink2);background:none;border:1px dashed var(--axis);border-radius:999px;padding:2px 10px;cursor:pointer}.comment-toggle:hover{color:var(--lead);border-color:var(--lead)}
 
 /* ---- additional components: use the original palette and type ---- */
 [hidden]{display:none!important}
