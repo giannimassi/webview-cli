@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/giannimassi/webview-cli/actions"><img src="https://github.com/giannimassi/webview-cli/workflows/CI/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/macOS-12%2B-black" alt="macOS 12+">
+  <img src="https://img.shields.io/badge/macOS-12%2B%20·%20Apple%20Silicon-black" alt="macOS 12+, Apple Silicon">
   <img src="https://img.shields.io/badge/binary-~450KB-green" alt="~450KB">
   <img src="https://img.shields.io/badge/cold%20start-~180ms-orange" alt="~180ms">
 </p>
@@ -53,7 +53,7 @@ The numbers aren't optimization magic. They come from not bundling things that w
 
 **The Swift runtime ships with macOS 12+.** `libswiftCore`, `libswiftFoundation`, and friends live on the OS. We don't bundle them, version-pin them, or worry about ABI skew. Another ~12MB avoided, and none of the dylib-shipping pain that usually comes with cross-platform Swift.
 
-**A2UI is declarative, not imperative.** Your agent describes *what* UI it wants in a flat JSONL stream; the renderer decides how to lay it out, handle focus, and collect form data. ~250 lines of vanilla JavaScript covers the entire catalog — no React, no templating engine, no build step.
+**A2UI is declarative, not imperative.** Your agent describes *what* UI it wants in a flat JSONL stream; the renderer decides how to lay it out, handle focus, and collect form data. a few hundred lines of vanilla JavaScript covers the entire catalog — no React, no templating engine, no build step.
 
 Each subtraction compounded. Together they produced a binary that starts in ~180ms — faster than Electron finishes parsing its own bootstrap scripts.
 
@@ -219,8 +219,10 @@ shows that choices can no longer be sent.
 
 Click rows, use ⌘1…⌘9 or ⌃Tab / ⌃⇧Tab to switch, and ⌘W to close a tab.
 Escape does nothing in this mode. Closing the window or quitting cancels all
-waiting clients. The hub exits after the last tab closes. New and reopened tabs
-select themselves and bring the window forward.
+waiting clients. The hub exits after the last tab closes. The first page brings
+the window forward; later pages never take focus. If the window is active they
+select themselves; if it is in the background the tab shows as unread (●), the
+Dock icon bounces once, and a soft "Tink" plays.
 
 `--tab` requires explicit `--url` with `file://`, `http://` or `https://`.
 The first client sets `--width` / `--height` (defaults: 1180×860); `--title` and
@@ -236,7 +238,11 @@ integration is covered by the desktop smoke checklist.
 
 ## Custom name and icon
 
-Set `WEBVIEW_CLI_NAME` and `WEBVIEW_CLI_ICON` (a PNG path), or put them in `~/.config/webview-cli/name` and `~/.config/webview-cli/icon.png`. The name becomes the shared window's title; the icon replaces the Dock icon.
+Set `WEBVIEW_CLI_NAME` and `WEBVIEW_CLI_ICON` (a PNG path), or put them in `~/.config/webview-cli/name` and `~/.config/webview-cli/icon.png`. The name becomes the shared window's title; the icon replaces the Dock icon. The Dock's hover label still shows the binary name.
+
+## Folder browser (`--folder`)
+
+`webview-cli --folder [path]` browses a directory: markdown files render inline, other files open in their default app. Without a path it shows a folder picker.
 
 ## Editor mode (`--editor`)
 
@@ -319,9 +325,9 @@ Full prop reference: [`docs/a2ui-subset.md`](docs/a2ui-subset.md). Protocol refe
 
 ## How it works
 
-One Swift file, ~550 lines. `NSApplication` with `.regular` policy (Dock icon + ⌘-Tab), one `NSWindow` with a `WKWebView`, `WKScriptMessageHandler` bridging JS events to stdout, `WKURLSchemeHandler` serving an embedded renderer via `agent://`. Stdin feeds A2UI JSONL into the renderer.
+One Swift file (~3,700 lines, most of it the embedded renderer and editor). `NSApplication` with `.regular` policy (Dock icon + ⌘-Tab), one `NSWindow` with a `WKWebView`, `WKScriptMessageHandler` bridging JS events to stdout, `WKURLSchemeHandler` serving an embedded renderer via `agent://`. Stdin feeds A2UI JSONL into the renderer.
 
-The renderer itself is ~250 lines of vanilla ES — no React, no framework, no build step. It's embedded as a string literal in the Swift binary. "What CSS framework is that?" is a frequent question. The answer is none — system fonts, `-apple-system`, CSS custom properties, ~60 lines of hand-written styles.
+The renderer itself is a few hundred lines of vanilla ES — no React, no framework, no build step. It's embedded as a string literal in the Swift binary. "What CSS framework is that?" is a frequent question. The answer is none — system fonts, `-apple-system`, CSS custom properties, ~60 lines of hand-written styles.
 
 See [`docs/architecture.md`](docs/architecture.md) for the tour.
 

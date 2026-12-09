@@ -101,7 +101,7 @@ webview-cli --url "file://$D/index.html" --title "..." --width 1100 --height 860
   > "$D/result.json" 2> "$D/stderr.log"
 ```
 
-What a `file://` page can do (verified on v0.3.0):
+What a `file://` page can do:
 
 - Sibling and absolute-path assets load (CSS, JS, images). Network loads work too, but keep pages offline-safe.
 - The `complete` bridge works: `window.webkit.messageHandlers.complete.postMessage({...})` prints `{"status":"completed","data":{...}}` and exits 0. `openExternal` opens an http(s) URL in the system browser.
@@ -110,7 +110,7 @@ What a `file://` page can do (verified on v0.3.0):
 
 For explanations, prefer the bundled [`explainer` skill](../skills/explainer/SKILL.md): it builds on Mode 4 with a component kit (diagrams, charts, per-item review cards) and page layouts per use case. Don't default to Mode 3 for explanations: markdown is for reviewing a document, while a page with a diagram or chart communicates a system, an incident or a reconciliation much faster.
 
-> **`agent://` + stdin `load` does not work in `--url` mode** (all releases through v0.3.0): the stdin reader is only started in editor mode, so the resource map is empty and navigation fails with NSURLError -1100. Use `file://`.
+> **`agent://` + stdin `load` does not work in `--url` mode** (all releases): the stdin reader is only started in editor mode, so the resource map is empty and navigation fails with NSURLError -1100. Use `file://`.
 
 ### Mode 5 — `editor` · browse + edit files
 

@@ -6,7 +6,7 @@ labels: bug
 
 **macOS version** (`sw_vers -productVersion`):
 **Architecture** (`uname -m`):
-**webview-cli version** (`webview-cli --help 2>&1 | head -1`):
+**webview-cli version** (`brew list --versions webview-cli`, or the tag you built):
 
 **What I ran:**
 ```bash

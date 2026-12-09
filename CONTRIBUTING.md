@@ -10,7 +10,7 @@ Thanks for considering a contribution. Keep it small and focused.
 ## What's in scope
 
 - Bug fixes and portability improvements to the existing components
-- New A2UI components from the v0.8 standard catalog (in order of need: `RadioGroup`, `Image`, `List`, `Divider` variants)
+- New A2UI components from the v0.8 standard catalog (for example `List` and `Divider` variants)
 - Performance improvements (startup time, binary size, memory)
 - Better error messages on stderr
 - Documentation clarifications, typo fixes
@@ -38,15 +38,15 @@ CI runs `make build && make test` on `macos-latest`.
 Please include:
 - macOS version (`sw_vers -productVersion`)
 - Architecture (`uname -m`)
-- webview-cli version (`webview-cli --help 2>&1 | head -1`)
+- webview-cli version (`brew list --versions webview-cli`, or the tag you built)
 - Minimal repro: the exact stdin + command line + what you expected vs what happened
 
 ## Security
 
 Don't open public issues for security-relevant bugs. Email the owner directly (see GitHub profile).
 
-webview-cli v0.1 assumes trusted local agents. Don't point it at untrusted remote URLs. CSP and sandboxing are planned for v1.1.
+webview-cli assumes trusted local agents. Don't point it at untrusted remote URLs: there is no CSP or sandboxing.
 
 ## Releases
 
-Tagged on `main` as `vX.Y.Z`. Homebrew tap auto-updated via workflow.
+Tagged on `main` as `vX.Y.Z`; the release workflow attaches a binary. The Homebrew formula in `giannimassi/homebrew-tap` is bumped by hand (new tarball URL and sha256).

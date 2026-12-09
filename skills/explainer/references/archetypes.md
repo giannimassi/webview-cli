@@ -262,7 +262,7 @@ Encoding rule: quantities go on position or length. Colour is for category or st
 - **Use the reader's identifiers:** real enum values, IDs, file paths, PR numbers, linked.
 - **Name each thing once and keep the name.** Readers get lost when one workflow has two names.
 - **Separate known from inferred** (`.badge.known` / `.badge.inferred` / `.badge.hypothesis`).
-- **Define every term the reader might not know**, inline with `<dfn data-term>`. The most common complaint is a line quoted back with "what???".
+- **Define every term the reader might not know**, inline with `<dfn data-term>`. An undefined term is the most common reason a reader stops.
 
 ## Interaction rules
 

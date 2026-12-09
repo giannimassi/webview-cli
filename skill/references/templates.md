@@ -113,7 +113,7 @@ This is **not** A2UI JSONL — it's a separate mode. Pipe raw markdown on stdin.
 
 ```bash
 cat /tmp/spec.md | webview-cli --markdown --comments --edits \
-  --title "Review: PORTAL-169 bulk-link SQL" \
+  --title "Review: ENG-1234 spec" \
   --width 900 --height 720 --timeout 540
 ```
 
