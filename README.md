@@ -93,6 +93,16 @@ and continues. No terminal input. No context loss.
 
 Other patterns the skill handles out of the box: single-select from agent-found options (PRs to review, branches to rebase), multi-field config forms, diff-and-acknowledge flows. Full skill docs: [`skill/SKILL.md`](skill/SKILL.md).
 
+### Explainer pages
+
+A second bundled skill, [`skills/explainer`](skills/explainer/SKILL.md), makes the agent answer "explain X", "how does Y work", an investigation result or a decision with a **one-page visual explainer** instead of a wall of terminal text: the verdict first, one diagram or chart that carries the point, the evidence one click away. Pages open in a webview-cli window by `file://` and can return the reader's choices (per-item review cards with Apply / Cancel).
+
+It ships a dependency-free component kit (`Kit.flow`, `Kit.waterfall`, `Kit.status`, `Kit.review`, `Kit.beforeAfter`, …, see [`assets/gallery.html`](skills/explainer/assets/gallery.html)), a page skeleton, per-use-case layouts, and scripts to create, open and screenshot a page.
+
+```bash
+ln -s "$(pwd)/skills/explainer" ~/.claude/skills/explainer   # or use the installer
+```
+
 ### With OpenAI Codex CLI, Gemini CLI, or any subprocess-capable agent
 
 The binary is protocol-agnostic. Anything that can `spawn_subprocess` and read stdout works:
