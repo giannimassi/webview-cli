@@ -1,14 +1,12 @@
 # webview-cli: what a page can and cannot do
 
-Verified 2026-12-09 against webview-cli v0.3.0 (`/opt/homebrew/bin/webview-cli`, source `~/dev/fun/webview-cli/src/main.swift`).
+Applies to webview-cli 0.5 and later (source: this repo's `src/main.swift`).
 
 ## Open pages as `file://`, never `agent://`
 
 Always use `webview-cli --url "file:///abs/dir/index.html"`.
 
-`--url agent://…` with a stdin `load` command has **never worked in any release**. The `--url` branch never starts the stdin reader (it is only started in editor mode, `main.swift:606`), so the resource map is empty and the load fails with NSURLError -1100.
-
-The `/webview` skill's Mode 4 docs still describe the `agent://` path, and they blame the error on a key mismatch. That diagnosis is wrong.
+`--url agent://…` with a stdin `load` command has **never worked in any release**. The `--url` branch never starts the stdin reader (it is only started in editor mode), so the resource map is empty and the load fails with NSURLError -1100.
 
 ## Capabilities (all tested)
 
@@ -67,7 +65,7 @@ screencapture -x -o -l<wid> shot.png    # <wid> from "[wid] <n>" on stderr
 
 `scripts/shot.sh <dir>` does it: it opens the page with a short timeout, captures it, and prints the `[js-error]` lines. Look at the PNG. Collisions, empty bands and clipped labels only show up visually.
 
-## Known upstream bugs (webview-cli)
+## Known bugs
 
 These don't affect `file://` pages:
 1. `--url agent://` never reads stdin.
