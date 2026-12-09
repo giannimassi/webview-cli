@@ -1,14 +1,34 @@
 #!/bin/bash
-# open.sh <dir> [title] [width] [height] — show <dir>/index.html in a webview-cli window.
-# Blocks until the window closes: run it in the background (Claude Code: run_in_background).
-# Writes <dir>/result.json (one JSON line) and <dir>/stderr.log; prints both summaries on exit.
-# Exit codes are webview-cli's: 0 completed (page posted a payload), 1 closed by the user, 2 timeout, 3 error.
+# open.sh <dir> [title] [width] [height] — show <dir>/index.html in webview-cli.
+# With webview-cli >= 0.5 the page opens as a tab in the shared window (--tab), labelled with
+# this agent session's name; older versions, or EXPLAINER_WINDOW=single, open a window of its own.
+# Blocks until the page posts a result or its tab/window closes: run it in the background
+# (Claude Code: run_in_background), so the session wakes when the user acts.
+# Writes <dir>/result.json (one JSON line) and <dir>/stderr.log; prints the result on exit.
+# Exit codes are webview-cli's: 0 completed (page posted a payload), 1 closed or replaced, 2 timeout, 3 error.
 set -uo pipefail
 dir="$(cd "${1:?usage: open.sh <dir> [title] [width] [height]}" && pwd)" || exit 3
-title="${2:-Explainer}"; w="${3:-1100}"; h="${4:-860}"
+title="${2:-}"; w="${3:-1100}"; h="${4:-860}"
 command -v webview-cli >/dev/null || { echo "webview-cli not installed: brew install giannimassi/tap/webview-cli" >&2; exit 3; }
-webview-cli --url "file://$dir/index.html" --title "$title" --width "$w" --height "$h" --timeout 0 \
-  > "$dir/result.json" 2> "$dir/stderr.log"
+
+# Session label for the tab: explicit, then the Claude Code job name, then folder + short session id.
+session="${EXPLAINER_SESSION:-}"
+if [ -z "$session" ] && [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -f "$CLAUDE_JOB_DIR/state.json" ]; then
+  session="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("name") or "")' "$CLAUDE_JOB_DIR/state.json" 2>/dev/null)"
+fi
+if [ -z "$session" ]; then
+  session="$(basename "$PWD")"; sid="${CLAUDE_CODE_SESSION_ID:-}"; [ -n "$sid" ] && session="$session ${sid:0:8}"
+fi
+
+args=(--url "file://$dir/index.html" --timeout 0)
+[ -n "$title" ] && args+=(--title "$title")
+help="$(webview-cli --help 2>&1)"   # not piped into grep -q: SIGPIPE + pipefail would fail the check
+if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
+  args+=(--tab --session "$session")
+else
+  args+=(--width "$w" --height "$h")
+fi
+webview-cli "${args[@]}" > "$dir/result.json" 2> "$dir/stderr.log"
 rc=$?
 echo "exit=$rc result=$(cat "$dir/result.json")"
 grep -h '\[js-error\]' "$dir/stderr.log" || true

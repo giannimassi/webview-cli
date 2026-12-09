@@ -6,11 +6,8 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ### Added
 
-- Opt-in shared tabbed window for `--tab --url`, with session labels, retained pages,
-  per-tab results and timeouts, replacement on reopen, detached-client warnings,
-  native sidebar and keyboard navigation. A detached Unix-socket hub owns the window
-  and exits after its last tab closes. Includes non-GUI client protocol tests and
-  a desktop smoke script. Existing single-window modes remain the default.
+- **Shared window (`--tab`).** `webview-cli --tab --url <page> [--session <name>]` opens the page as a tab in one shared window instead of a window of its own. A left sidebar lists every tab with its session name and page title; tabs close individually (× or ⌘W) and switch by click, ⌘1–9 or ⌃Tab. Each call still blocks until its tab returns a result and prints the usual single JSON line, so the agent that opened it wakes when the user acts. Reopening the same page replaces its tab. A background hub behind a per-user Unix socket owns the window and exits after its last tab closes. Without `--tab` nothing changes.
+- **Explainer feedback bar.** `Kit.feedback` adds Approve / Request changes with a comment, and optionally a comment box under every section; the page sends one result back to the session. The explainer's `open.sh` uses the shared window when available and labels the tab with the agent session's name.
 
 ## [0.4.0] — 2026-12-09
 
