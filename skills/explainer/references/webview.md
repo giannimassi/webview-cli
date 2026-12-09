@@ -26,7 +26,7 @@ The `/webview` skill's Mode 4 docs still describe the `agent://` path, and they 
 | Ready signal | `Kit.ready()` posts `ready`, which prints `[ready]` on stderr and proves the script ran to the end |
 | Window | `--title`, `--width`, `--height`, `--timeout <s>` (0 = none). Undocumented: `--x`, `--y`, `--screen <n>`. The window id is printed on stderr as `[wid] <n>` |
 | Focus | every launch activates the app (Dock icon + ⌘-Tab since v0.3.0). **Each window steals focus**, so open one window per explanation, deliberately |
-| Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window activates, WKWebView focuses a tabbable element and scrolls the page to it, so the page opens mid-way. Buttons and inputs (`Kit.review` cards and footer) are fine |
+| Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window or tab activates, WKWebView focuses a field and scrolls the page to it, so the page opens mid-way. `kit.js` undoes any focus that no click or key press inside the page asked for (it restores the scroll position), so kit controls and `Kit.feedback` are safe; hand-written pages that skip `kit.js` are not |
 
 ## Exit contract
 

@@ -38,6 +38,15 @@
     } else window.addEventListener('resize', go);
     go();
   }
+  /* WKWebView focuses a field when its window or tab activates and scrolls the page to it. Undo any
+     focus that no click or key press inside the page asked for, and restore the scroll position. */
+  let lastY = 0, userAt = 0;
+  addEventListener('scroll', () => { lastY = scrollY; }, {passive: true});
+  ['pointerdown', 'keydown', 'touchstart'].forEach(t => addEventListener(t, () => { userAt = Date.now(); }, true));
+  document.addEventListener('focusin', e => {
+    if (Date.now() - userAt < 1000 || e.target === document.body) return;
+    const y = lastY; e.target.blur(); if (scrollY !== y) scrollTo(0, y);
+  }, true);
   const wk = window.webkit && window.webkit.messageHandlers;
   const post = (name, body) => {
     if (wk && wk[name]) { wk[name].postMessage(body); return true; }

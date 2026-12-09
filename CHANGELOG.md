@@ -4,6 +4,12 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-09
+
+### Fixed
+
+- Explainer pages with the feedback bar no longer open scrolled to the bottom. WKWebView focused the comment box when the window or tab activated; `kit.js` now undoes focus that no click or key press asked for.
+
 ## [0.5.0] — 2026-12-09
 
 ### Added
