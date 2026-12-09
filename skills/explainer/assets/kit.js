@@ -254,6 +254,33 @@
     }
   };
 
+  /* Feedback: approve / request changes with a comment, optional per-section comments. Posts one final `complete`. */
+  Kit.feedback = (el,data={}) => {
+    el=elOf(el); const labels={approve:data.approve||'Approve',changes:data.changes||'Request changes'};
+    const sectionBoxes=[];
+    if(data.sections){
+      document.querySelectorAll('main h2').forEach((h,i)=>{
+        const name=(h.textContent||'').trim()||('Section '+(i+1)), wrap=document.createElement('div'); wrap.className='section-comment';
+        wrap.innerHTML=`<button type="button" class="comment-toggle" aria-expanded="false">+ comment</button><textarea rows="2" hidden aria-label="${esc('Comment on '+name)}" placeholder="Comment on this section"></textarea>`;
+        const btn=wrap.querySelector('button'), box=wrap.querySelector('textarea');
+        btn.addEventListener('click',()=>{box.hidden=!box.hidden;btn.setAttribute('aria-expanded',String(!box.hidden));if(!box.hidden)box.focus();});
+        h.insertAdjacentElement('afterend',wrap); sectionBoxes.push([name,box]);
+      });
+    }
+    el.innerHTML=`<div class="decide feedback"><form><input type="text" name="comment" aria-label="Comment" placeholder="${esc(data.placeholder||'Comment (required to request changes)')}"><button type="button" data-changes>${esc(labels.changes)}</button><button type="submit" class="primary">${esc(labels.approve)}</button><output hidden></output></form></div>`;
+    const form=el.querySelector('form'), input=form.querySelector('input'), out=form.querySelector('output');
+    const send=action=>{
+      const comments=Object.create(null); sectionBoxes.forEach(([name,box])=>{const t=box.value.trim(); if(t)comments[name]=t;});
+      const comment=input.value.trim();
+      if(action==='changes' && !comment && !Object.keys(comments).length){out.hidden=false;out.textContent='Add a comment saying what to change.';input.focus();return;}
+      const payload={action,comment,comments};
+      form.querySelectorAll('button,input').forEach(n=>{n.disabled=true;}); sectionBoxes.forEach(([,box])=>{box.disabled=true;});
+      out.hidden=false; out.textContent=post('complete',payload)?'Sent.':JSON.stringify(payload);
+    };
+    form.addEventListener('submit',e=>{e.preventDefault();send('approve');});
+    form.querySelector('[data-changes]').addEventListener('click',()=>send('changes'));
+  };
+
   /* Glossary: immediate CSS tooltips on hover. Terms are NOT made tabbable: WKWebView focuses a tabbable element when the window activates and scrolls the page to it. */
   Kit.glossary = (el,data) => {
     el=elOf(el); el.innerHTML=`<dl class="glossary">${Object.entries(data).map(([term,definition])=>`<dt>${esc(term)}</dt><dd>${esc(definition)}</dd>`).join('')}</dl>`;
