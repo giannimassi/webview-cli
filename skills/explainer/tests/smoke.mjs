@@ -101,7 +101,7 @@ for(const bridge of [false,true]){
   submit(w,review);
   const applied=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review);
   assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''}});checks++;
-  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel'});checks++;
+  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{}});checks++;
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
@@ -138,3 +138,15 @@ check(source.trimEnd().split('\n').length<=900,'JS line budget');
 check(css.trimEnd().split('\n').length<=450,'CSS line budget');
 console.log('PASS responsive coordinate scenarios: 560, 720, 1100, 1180px; ResizeObserver fallback');
 console.log(`PASS ${checks} assertions; no runtime errors; all 15 render components populated.`);
+
+// Formatted numbers and {html} cells must not break totals (review finding, 2026-12-09).
+{
+  const d2 = new JSDOM('<div id="t"></div><div id="w"></div>', {runScripts:'outside-only'});
+  d2.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d2.window.eval(source);
+  d2.window.Kit.table('t', {head:['a','n'], num:[1], total:true, rows:[['x','1,000.5'],['y',{html:'<b>2</b>'}]]});
+  check(d2.window.document.querySelector('#t tfoot').textContent.includes('1,002.5') || d2.window.document.querySelector('#t tfoot').textContent.includes('1002.5'), 'table total parses "1,000.5" and {html} cells');
+  d2.window.Kit.waterfall('w', {start:{label:'s',value:'1,000'}, steps:[{label:'+',value:'500'}], end:{label:'e',value:'1,500'}});
+  check(!/does not tie out/i.test(d2.window.document.getElementById('w').textContent), 'waterfall accepts formatted strings');
+  console.log('PASS formatted-number totals');
+}

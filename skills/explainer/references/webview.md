@@ -26,7 +26,7 @@ The `/webview` skill's Mode 4 docs still describe the `agent://` path, and they 
 | Ready signal | `Kit.ready()` posts `ready`, which prints `[ready]` on stderr and proves the script ran to the end |
 | Window | `--title`, `--width`, `--height`, `--timeout <s>` (0 = none). Undocumented: `--x`, `--y`, `--screen <n>`. The window id is printed on stderr as `[wid] <n>` |
 | Focus | every launch activates the app (Dock icon + ⌘-Tab since v0.3.0). **Each window steals focus**, so open one window per explanation, deliberately |
-| Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window activates, WKWebView focuses a tabbable element and scrolls the page to it, so the page opens mid-way. Buttons and inputs in a decision bar are fine (they sit at the bottom by design, or in a fixed footer) |
+| Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window activates, WKWebView focuses a tabbable element and scrolls the page to it, so the page opens mid-way. Buttons and inputs (`Kit.review` cards and footer) are fine |
 
 ## Exit contract
 

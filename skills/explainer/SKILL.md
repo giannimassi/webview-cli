@@ -27,7 +27,7 @@ Every launch steals focus, so open **one window per explanation**, deliberately.
 ## Procedure
 
 ### 1. Classify, then read the matching section
-Pick one archetype and read only its section in `references/archetypes.md`:
+Pick one archetype and read its section in `references/archetypes.md`, plus the shared parts at the end of that file (visual-form chooser, text rules, interaction rules), which apply to every page:
 - A investigation
 - B how-X-works
 - C change/PR
@@ -50,7 +50,7 @@ The file also has the visual-form chooser and the text and interaction rules. Tw
 1. **H1, stated as a claim:** at most 15 words, states the verdict. Never a topic label.
 2. **Verdict strip:** the pill (`ok` / `risk` / `note`) and 2–4 KPIs, each with a unit and a comparison.
 3. **Carrying visual:** the one diagram or chart that proves the H1, with the key mark annotated.
-4. **What now:** at most 3 actions, each naming who acts. If the reader must decide, use `Kit.review` or the decision bar.
+4. **What now:** at most 3 actions, each naming who acts. If the reader must decide, use `Kit.review` (one card per question; a single yes/no is one card with two choices).
 
 If you can't write line 1, you don't understand the topic yet. Go back to step 2.
 
@@ -103,7 +103,7 @@ Don't restate the page in chat.
 
 **Read-only page:** the window closing (`exit=1`, `cancelled`) is the normal outcome.
 
-**Page with `Kit.review` or a decision bar:**
+**Page with `Kit.review`:**
 - The payload arrives in `result.json` / stdout as `{"status":"completed","data":{…}}`. Act on it, and restate the choices in chat.
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
@@ -140,16 +140,17 @@ The full data shapes and a live example of each are in `assets/gallery.html`.
 | `line` | trend; `band` = normal range, `events` = deploys or incidents as vertical rules |
 | `bars` | ranking or contributors, one highlighted |
 | `waterfall` | money bridge from start to end; flags totals that don't tie out |
-| `ledger` | line items with running total and source refs |
-| `table` | general table; numeric columns, total row, links |
+| `ledger` | line items with running total and source refs; `expectTotal` flags a mismatch |
+| `table` | general table: `num` columns right-aligned, `total` row recomputed, `links` maps a column to its URL column |
 | `timeline` | events in time (UTC), key and bad markers |
 | `steps` | plan / sequence with done / active / blocked / todo and "you are here" |
-| `options` + `matrix` | decision: option cards plus a trade-off matrix with a "differences only" toggle |
+| `options` | decision: 2–4 option cards, the pick marked |
+| `matrix` | trade-off matrix, ≤5 options as columns, "differences only" toggle |
 | `status` | many items × stages, split into "waiting on you" and "waiting on others" |
 | `beforeAfter` | PR or change delta, plus the "did not change" regression guard |
-| `review` | decide item by item: preview, evidence, preselected choice, notes, running total, Apply / Cancel → returns `{action, decisions, notes}` |
+| `review` | decide item by item: preview, evidence, preselected choice, notes, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}}` (empty objects on cancel); `oneAtATime:true` for one card at a time |
 | `glossary` | term list. Also activates hover definitions on every `<dfn data-term>` |
-| `ready` | last line of the page script: proves it ran (`ready: yes` in shot.sh) |
+| `ready()` | takes no arguments; last line of the page script: proves it ran (`ready: yes` in shot.sh) |
 
 CSS-only pieces:
 - `.verdict.ok|risk|note` (the pill)
@@ -168,4 +169,4 @@ The full details are in `references/webview.md`.
 
 ## Non-macOS or no webview-cli
 
-Build the same folder and give the path. It opens in any browser, the link guard falls back to normal links, and the decision bar shows its payload on the page instead of posting it.
+Build the same folder and give the path. It opens in any browser, the link guard falls back to normal links, and `Kit.review` shows its payload on the page instead of posting it.

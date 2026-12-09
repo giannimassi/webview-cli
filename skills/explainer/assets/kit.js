@@ -8,7 +8,8 @@
     if (!node) throw new Error('Kit: component container not found: ' + el);
     return node;
   };
-  const finite = v => { const n = Number(v); if (!Number.isFinite(n)) throw new Error('Kit: expected finite number'); return n; };
+  // Accepts numbers, formatted strings ("1,000.5") and {html|text} cells.
+  const finite = v => { if (v && typeof v === 'object') v = v.text ?? String(v.html || '').replace(/<[^>]*>/g, ''); if (typeof v === 'string') v = v.replace(/[,\s]/g, ''); const n = Number(v); if (!Number.isFinite(n)) throw new Error('Kit: expected finite number'); return n; };
   const fmt = v => Number(v.toFixed(2)).toLocaleString('en-US', {maximumFractionDigits:2});
   const wrap = (s, max) => {
     const out = []; let line = '';
@@ -140,7 +141,7 @@
     const t=tableNode(el), nums=data.num || [], links=data.links || {};
     const cls=i=>nums.includes(i)?' class="n"':'';
     t.innerHTML=`<thead><tr>${data.head.map((h,i)=>`<th scope="col"${cls(i)}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${data.rows.map(r=>`<tr>${data.head.map((_,i)=>`<td${cls(i)}>${Object.prototype.hasOwnProperty.call(links,i) && r[links[i]] ? `<a href="${esc(r[links[i]])}">${cell(r[i])}</a>`:cell(r[i])}</td>`).join('')}</tr>`).join('')}</tbody>`;
-    if(data.total)t.insertAdjacentHTML('beforeend',`<tfoot><tr>${data.head.map((_,i)=>`<td${cls(i)}>${nums.includes(i)?esc(fmt(data.rows.reduce((s,r)=>s+finite(String(r[i]).replace(/,/g,'')),0))):i===0?'Total':''}</td>`).join('')}</tr></tfoot>`);
+    if(data.total)t.insertAdjacentHTML('beforeend',`<tfoot><tr>${data.head.map((_,i)=>`<td${cls(i)}>${nums.includes(i)?esc(fmt(data.rows.reduce((s,r)=>s+finite(r[i]),0))):i===0?'Total':''}</td>`).join('')}</tr></tfoot>`);
   };
 
   /* Reconciliation and comparison. */
@@ -208,7 +209,7 @@
   Kit.steps = (el,data) => {
     el=elOf(el); const here=data.findIndex(s=>s.state==='active'||s.state==='blocked');
     el.innerHTML=`<ol class="steps">${data.map((s,i)=>{
-      if(!states[s.state] || s.state==='skip')throw new Error('Kit.steps: invalid state');
+      if(!states[s.state])throw new Error('Kit.steps: invalid state');
       return `<li class="state-${s.state}" ${here===i?'aria-current="step"':''}><span class="step-number">${i+1}</span><div><strong>${esc(s.title)}</strong> <span class="step-state">${states[s.state].join(' ')}</span>${here===i?'<span class="here">You are here</span>':''}${s.note?`<p>${esc(s.note)}</p>`:''}${s.detail?`<details><summary>Details</summary><p>${esc(s.detail)}</p></details>`:''}</div></li>`;
     }).join('')}</ol>`;
   };
@@ -245,7 +246,7 @@
       cards.forEach((card,i)=>{decisions[data.items[i].id]=card.querySelector('input:checked').value;notes[data.items[i].id]=card.querySelector('textarea').value.trim();});
       send({action:'apply',decisions,notes});
     });
-    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel'}));
+    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel',decisions:{},notes:{}}));
     if(data.oneAtATime){let index=0; const nav=el.querySelector('.review-nav');
       const show=()=>{cards.forEach((c,i)=>{c.hidden=i!==index;});nav.querySelector('span').textContent=cards.length?`Item ${index+1} of ${cards.length}`:'Item 0 of 0';nav.querySelector('[data-prev]').disabled=index===0;nav.querySelector('[data-next]').disabled=index>=cards.length-1;};
       nav.querySelector('[data-prev]').addEventListener('click',()=>{index--;show();});

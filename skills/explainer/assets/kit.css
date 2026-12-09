@@ -11,6 +11,7 @@
 
 /* ---- tokens: one definition per colour, light/dark via light-dark() ---- */
 :root{color-scheme:light dark;
+  --on-lead:#fff;  /* text on the lead colour (primary buttons) */
   --bg:light-dark(#ffffff,#141414);--plane:light-dark(#f5f6f7,#1d1d1d);
   --ink:light-dark(#16181b,#ededed);--ink2:light-dark(#5d6168,#a0a3a8);
   --rule:light-dark(#e3e5e8,#2e2f31);--axis:light-dark(#c2c4c8,#4a4b4e);
@@ -122,7 +123,7 @@ details pre{font:13px/1.5 var(--mono);background:var(--plane);padding:12px;borde
 .decide form{max-width:1180px;margin:0 auto;padding:10px max(4vw,16px);display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
 .decide input[type=text]{flex:1 1 16em;font-size:16px;font-family:inherit;padding:9px 12px;border:1px solid var(--axis);border-radius:8px;background:var(--bg);color:var(--ink)}
 .decide button{font-size:15px;font-weight:600;font-family:inherit;padding:10px 16px;min-height:44px;border-radius:8px;border:1px solid var(--axis);background:var(--bg);color:var(--ink);cursor:pointer}
-.decide button.primary{background:var(--lead);border-color:var(--lead);color:#fff}
+.decide button.primary{background:var(--lead);border-color:var(--lead);color:var(--on-lead)}
 .decide button:focus-visible,.decide input:focus-visible,summary:focus-visible{outline:3px solid color-mix(in srgb,var(--lead) 55%,transparent);outline-offset:2px}
 .decide output{font-size:13px;color:var(--ink2);flex-basis:100%}
 
@@ -131,7 +132,7 @@ details pre{font:13px/1.5 var(--mono);background:var(--plane);padding:12px;borde
 button,input,textarea{font:inherit}
 button{padding:8px 16px;min-height:44px;border:1px solid var(--axis);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
-button.primary{background:var(--lead);border-color:var(--lead);color:#fff}
+button.primary{background:var(--lead);border-color:var(--lead);color:var(--on-lead)}
 :focus-visible{outline:3px solid var(--lead);outline-offset:3px}
 input[type=radio],input[type=checkbox]{accent-color:var(--lead)}
 textarea{display:block;width:100%;margin-top:6px;padding:8px;border:1px solid var(--axis);border-radius:6px;background:var(--bg);color:var(--ink)}

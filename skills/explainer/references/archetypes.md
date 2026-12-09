@@ -146,7 +146,7 @@ A proven order for a large PR: Why → Architecture → Data model → Lifecycle
 - `Kit.matrix` (at most 5 options, a "differences only" toggle).
 - A 2×2 only for two continuous criteria.
 
-**Interaction:** if the user must answer, add a decision bar (see the starter) or use `Kit.review` with one item per question. Readers answer in shorthand ("1 b, 2 c"), so number the questions and letter the choices.
+**Interaction:** if the user must answer, use `Kit.review` with one item per question. Readers answer in shorthand ("1 b, 2 c"), so number the questions and letter the choices.
 
 **Avoid:**
 - false balance (state the pick)
@@ -240,7 +240,7 @@ Use the archetype the content calls for. Then:
 | Ranking / contributors | `Kit.bars`, sorted, highlight one | table |
 | Many items' status | `Kit.status` | exceptions-only list |
 | Before vs after | `Kit.beforeAfter` | diff table |
-| Decide per item | `Kit.review` | decision bar |
+| Decide per item, or one yes/no | `Kit.review` | numbered questions in the page |
 | One number that matters | `Kit.kpis` (value + unit + comparison) | sentence |
 | Terms the reader may not know | `<dfn data-term>` + `Kit.glossary` | inline parenthetical |
 
