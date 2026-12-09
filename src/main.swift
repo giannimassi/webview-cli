@@ -139,7 +139,7 @@ func printUsage() {
       window.webkit.messageHandlers.complete.postMessage({...})
 
     Modes:
-      --url <url>        Open a URL (http/https/file/agent)
+      --url <url>        Open a URL (http/https/file)
       --a2ui             A2UI mode: reads A2UI JSONL from stdin, renders UI,
                          returns userAction on stdout
       --markdown         Markdown editor mode: reads markdown from stdin, renders
@@ -164,7 +164,7 @@ func printUsage() {
       --edits            Enable edit tracking in markdown mode
       --allow-html       Allow HTML in markdown mode
 
-    Stdin protocol (when using agent:// URLs or --a2ui):
+    Stdin protocol (--a2ui; agent:// URLs are not functional):
       {"type":"load","resources":{"path.html":"<base64>","app.js":"<base64>"}}
       {"type":"close"}
 

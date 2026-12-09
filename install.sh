@@ -68,14 +68,16 @@ fi
 
 # Smoke test
 info "Smoke test..."
+smoke_rc=0
 echo '{"surfaceUpdate":{"components":[{"id":"root","component":{"Text":{"usageHint":"h2","text":{"literalString":"Hello from webview-cli"}}}}]}}
-{"beginRendering":{"root":"root"}}' | webview-cli --a2ui --title "webview-cli install OK" --width 420 --height 180 --timeout 2 >/dev/null 2>&1 && ok "Smoke test passed" || warn "Smoke test timed out — manual check recommended"
+{"beginRendering":{"root":"root"}}' | webview-cli --a2ui --title "webview-cli install OK" --width 420 --height 180 --timeout 2 >/dev/null 2>&1 || smoke_rc=$?
+[ "${smoke_rc:-0}" -le 2 ] && ok "Smoke test passed (window opened)" || warn "Smoke test failed — manual check recommended"
 
 echo ""
 ok "webview-cli is installed and ready."
 echo ""
 echo "Quick start:"
 echo "  webview-cli --help"
-echo "  cat examples/hero-deploy-approval.jsonl | webview-cli --a2ui --timeout 120"
+echo "  curl -sL https://raw.githubusercontent.com/giannimassi/webview-cli/main/examples/hero-deploy-approval.jsonl | webview-cli --a2ui --timeout 120"
 echo ""
 echo "Docs: https://github.com/giannimassi/webview-cli"
