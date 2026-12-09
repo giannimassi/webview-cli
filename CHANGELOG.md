@@ -4,6 +4,12 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-09
+
+### Changed
+
+- Shared window: a page added to an existing window no longer takes focus. If the window is in the background the tab arrives unread and the Dock icon bounces once; every added tab plays a soft "Tink".
+
 ## [0.5.1] — 2026-12-09
 
 ### Fixed
