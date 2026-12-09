@@ -32,9 +32,11 @@ help_result = run(['--help'])
 assert help_result.returncode == 0
 assert '--tab' in help_result.stderr and '--session' in help_result.stderr
 assert 'Internal' in help_result.stderr
-for url in ['agent://host/a', 'javascript:alert(1)', 'https://', 'nonsense']:
+for url in ['agent://host/a', 'javascript:alert(1)', 'https://', 'nonsense', 'file://']:
     p = run(['--tab', '--url', url])
     assert p.returncode == 3 and json.loads(p.stdout)['status'] == 'error'
+p = run(['--url', 'https://example.com', '--session', 'x'])
+assert p.returncode == 3 and json.loads(p.stdout) == {'status': 'error', 'message': '--session requires --tab'}, p
 print('PASS: tab mode validation, supported URL schemes, help (no GUI)', flush=True)
 
 # Per-case TMPDIR means tests cannot connect to the user's hub or spawn a real one.

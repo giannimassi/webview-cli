@@ -8,6 +8,7 @@ struct Config {
     var tab = false
     var hub = false
     var explicitURL = false
+    var sessionGiven = false
     var session = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).lastPathComponent
     var hubWidth = 1180
     var hubHeight = 860
@@ -40,7 +41,7 @@ func parseArgs() -> Config? {
         case "--hub": config.hub = true
         case "--session":
             i += 1; guard i < args.count else { return nil }
-            config.session = args[i]
+            config.session = args[i]; config.sessionGiven = true
         case "--url":
             config.explicitURL = true
             i += 1; guard i < args.count else { return nil }
@@ -109,6 +110,10 @@ func parseArgs() -> Config? {
         exit(3)
     }
     if config.hub { return config }
+    if config.sessionGiven && !config.tab {
+        emitResult(status: "error", message: "--session requires --tab")
+        exit(3)
+    }
 
     // Validate mutual exclusion
     let modeCount = [config.a2ui, config.markdownMode, config.folderMode, config.editorMode].filter { $0 }.count
@@ -3138,7 +3143,7 @@ func hubDocument(_ url: URL) -> String {
 func hubURL(_ value: String) -> URL? {
     guard !value.contains("\0"), let url = URL(string: value),
           let scheme = url.scheme?.lowercased(), ["file", "http", "https"].contains(scheme),
-          scheme == "file" || !(url.host ?? "").isEmpty else { return nil }
+          scheme == "file" ? !url.path.isEmpty : !(url.host ?? "").isEmpty else { return nil }
     return url
 }
 
@@ -3182,23 +3187,22 @@ func runHubClient(_ config: Config) -> Never {
         let dir = try hubDirectory()
         let path = dir + "/hub.sock"
         var fd = hubConnect(path)
-        if fd < 0 {
-            guard errno == ENOENT || errno == ECONNREFUSED else { fail("Cannot connect to hub: \(String(cString: strerror(errno)))") }
+        // Spawn only while holding the lock. If another process holds it (a hub starting up, or one
+        // shutting down after closing its listener), keep polling and retry the lock until it frees.
+        for _ in 0..<50 where fd < 0 {
+            let err = errno
+            guard err == ENOENT || err == ECONNREFUSED else { fail("Cannot connect to hub: \(String(cString: strerror(err)))") }
             let lock = hubLock(dir)
             if lock >= 0 {
-                // Recheck under the lock: a hub could have become live after our first connect.
+                // Recheck under the lock: a hub could have become live after our last connect.
                 fd = hubConnect(path)
-                if fd < 0 && errno == ECONNREFUSED { unlink(path) }
+                if fd >= 0 { close(lock); break }
+                if errno == ECONNREFUSED { unlink(path) }
                 close(lock)
-            }
-            if fd < 0 {
                 try spawnHub(dir)
-                for _ in 0..<50 {
-                    usleep(100_000)
-                    fd = hubConnect(path)
-                    if fd >= 0 { break }
-                }
             }
+            usleep(100_000)
+            fd = hubConnect(path)
         }
         guard fd >= 0 else { fail("Hub did not accept connections within 5 seconds; see \(dir)/hub.log") }
         defer { close(fd) }
@@ -3335,20 +3339,21 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let target = action.request.url else { decisionHandler(.cancel); return }
         let same = hubDocument(target) == hubDocument(url)
-        // Only the explicit load and same-document fragment changes are allowed.
-        let initial = allowInitialNavigation && action.navigationType == .other
+        // Only the explicit load (and its http(s) server redirects, until it commits) and
+        // same-document fragment changes are allowed.
+        let initial = allowInitialNavigation && action.navigationType == .other &&
+            (same || ["http", "https"].contains(target.scheme?.lowercased() ?? ""))
         let fragment = webView.url.map { hubDocument($0) == hubDocument(target) && $0.fragment != target.fragment } ?? false
-        let allowed = action.targetFrame?.isMainFrame == true && same &&
-            (initial || (fragment && (action.request.httpMethod ?? "GET") == "GET" &&
+        let allowed = action.targetFrame?.isMainFrame == true &&
+            (initial || (same && fragment && (action.request.httpMethod ?? "GET") == "GET" &&
                          (action.navigationType == .linkActivated || action.navigationType == .other)))
-        if allowed { allowInitialNavigation = false }
         if !allowed && action.navigationType == .linkActivated && ["http", "https"].contains(target.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(target)
         }
         decisionHandler(allowed ? .allow : .cancel)
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if navigation === self.navigation { acceptingMessages = true }
+        if navigation === self.navigation { acceptingMessages = true; allowInitialNavigation = false }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if !banner.isEmpty { showBanner(banner) }
@@ -3663,8 +3668,6 @@ func makeAppIcon() -> NSImage {
     return img
 }
 
-// Explicit CI seam: validate native input/FileService and lifecycle without AppKit.
-// Rendering is covered separately by the jsdom runtime tests, never claimed here.
 if config.tab { runHubClient(config) }
 if config.hub { runHub() }
 
