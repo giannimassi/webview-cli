@@ -1,6 +1,6 @@
 # Markdown Editor — Design
 
-Status: **design locked, pending implementation plan**
+Status: **implemented in v0.2.0** (kept as the design record)
 Author: Gianni (brainstormed with Claude Opus 4.7)
 Date: 2026-04-17
 

@@ -68,7 +68,7 @@ The folder holds `index.html` (from `assets/starter.html`) plus `kit.css` and `k
 - **Data lives inline** in the page's `DATA` object. `fetch()` of local files fails on `file://`.
 - **Define every term the reader may not know.** Wrap it once as `<dfn data-term="…">` and add it to `Kit.glossary`.
 - **Link every PR, ticket, invoice and dashboard** with full `https://` URLs. The kit routes them to the system browser.
-- **Write PRs as `<repo>#<n> — "<title>"`.**
+- **Name PRs with their title**, e.g. `repo#123 — "Fix login redirect"`, not a bare number.
 - **Pages for other people:** no local paths, no author coaching, no private material.
 - **Optional checks if available.** In Claude Code, the `dataviz` skill has chart heuristics and a palette validator. The artifact guide topics `design` and `diagrams` (claude-artifacts MCP) have layout and diagram rules. The kit already follows them, so the page doesn't depend on them.
 

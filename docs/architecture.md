@@ -1,6 +1,6 @@
 # Architecture
 
-One Swift file, ~500 lines. This doc explains the shape.
+One Swift file (~3,700 lines, most of it the embedded renderer and editor). This doc explains the shape.
 
 ## Process shape
 
@@ -65,7 +65,7 @@ Resources are pushed into the map via stdin `load` commands. No HTTP server, no 
 
 ## The A2UI renderer
 
-Embedded as a string literal in `main.swift` (`a2uiRendererHTML`, `a2uiRendererCSS`, `a2uiRendererJS`). The JS is ~180 lines of vanilla ES — no React, no framework, no build step. It:
+Embedded as a string literal in `main.swift` (`a2uiRendererHTML`, `a2uiRendererCSS`, `a2uiRendererJS`). The JS is a few hundred lines of vanilla ES — no React, no framework, no build step. It:
 
 1. Accepts a JSONL array via `window.__a2uiLoad(jsonString)` (called from Swift via `evaluateJavaScript`)
 2. Parses messages into a `Map<componentId, component>` (adjacency list model)
