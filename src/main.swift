@@ -3454,7 +3454,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         let width = max(400, min(10000, request["width"] as? Int ?? 1180))
         let height = max(300, min(10000, request["height"] as? Int ?? 860))
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        w.title = "webview-cli"; w.delegate = self; w.isReleasedWhenClosed = false
+        w.title = appName; w.delegate = self; w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 400, height: 300); w.center()
         let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thin
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true
@@ -3607,7 +3607,8 @@ func runHub() -> Never {
         _ = fcntl(fd, F_SETFL, O_NONBLOCK)
         let coordinator = HubCoordinator(dir: dir, listener: fd, lock: lock)
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular); app.applicationIconImage = makeAppIcon()
+        ProcessInfo.processInfo.processName = appName
+        app.setActivationPolicy(.regular); app.applicationIconImage = appIcon()
         app.delegate = coordinator
         withExtendedLifetime(coordinator) { app.run() }
         exit(0)
@@ -3619,6 +3620,25 @@ func runHub() -> Never {
 guard let config = parseArgs() else {
     printUsage()
     exit(3)
+}
+
+/// Optional branding: WEBVIEW_CLI_NAME / WEBVIEW_CLI_ICON (a PNG path), else
+/// ~/.config/webview-cli/name and ~/.config/webview-cli/icon.png. Falls back to the built-in name and icon.
+func brandingFile(_ name: String) -> String {
+    let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].map { $0 + "/webview-cli" }
+        ?? NSHomeDirectory() + "/.config/webview-cli"
+    return base + "/" + name
+}
+let appName: String = {
+    let env = ProcessInfo.processInfo.environment["WEBVIEW_CLI_NAME"] ?? ""
+    let file = (try? String(contentsOfFile: brandingFile("name"), encoding: .utf8)) ?? ""
+    let name = (env.isEmpty ? file : env).trimmingCharacters(in: .whitespacesAndNewlines)
+    return name.isEmpty ? "webview-cli" : name
+}()
+func appIcon() -> NSImage {
+    let env = ProcessInfo.processInfo.environment["WEBVIEW_CLI_ICON"] ?? ""
+    if let image = NSImage(contentsOfFile: env.isEmpty ? brandingFile("icon.png") : env) { return image }
+    return makeAppIcon()
 }
 
 func makeAppIcon() -> NSImage {
@@ -3682,9 +3702,10 @@ func makeAppIcon() -> NSImage {
 if config.tab { runHubClient(config) }
 if config.hub { runHub() }
 
+ProcessInfo.processInfo.processName = appName
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
-app.applicationIconImage = makeAppIcon()
+app.applicationIconImage = appIcon()
 
 let coordinator = AppCoordinator(config: config)
 let delegate = AppDelegate(coordinator: coordinator)

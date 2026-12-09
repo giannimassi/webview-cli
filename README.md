@@ -233,6 +233,11 @@ For desktop validation, run `bash scripts/hub-smoke.sh ./webview-cli`.
 client/socket behavior, plus renderer behavior in jsdom. Native AppKit/WebKit
 integration is covered by the desktop smoke checklist.
 
+
+## Custom name and icon
+
+Set `WEBVIEW_CLI_NAME` and `WEBVIEW_CLI_ICON` (a PNG path), or put them in `~/.config/webview-cli/name` and `~/.config/webview-cli/icon.png`. The name becomes the shared window's title; the icon replaces the Dock icon.
+
 ## Editor mode (`--editor`)
 
 ```bash
