@@ -20,7 +20,7 @@
 curl -sSL https://raw.githubusercontent.com/giannimassi/webview-cli/main/install.sh | bash
 ```
 
-*One command. Installs the binary via Homebrew, installs the Claude Code skill if `~/.claude` exists, runs a smoke test.*
+*One command. Installs the binary via Homebrew, installs the two Claude Code skills (`webview`, `explainer`) if `~/.claude` exists, runs a smoke test.*
 
 ---
 
@@ -95,9 +95,20 @@ Other patterns the skill handles out of the box: single-select from agent-found 
 
 ### Explainer pages
 
-A second bundled skill, [`skills/explainer`](skills/explainer/SKILL.md), makes the agent answer "explain X", "how does Y work", an investigation result or a decision with a **one-page visual explainer** instead of a wall of terminal text: the verdict first, one diagram or chart that carries the point, the evidence one click away. Pages open in a webview-cli window by `file://` and can return the reader's choices (per-item review cards with Apply / Cancel).
+A second bundled skill, [`skills/explainer`](skills/explainer/SKILL.md), makes the agent answer "explain X", "how does Y work", an investigation result or a decision with a **one-page visual explainer** instead of a wall of terminal text: the verdict first, one diagram or chart that carries the point, the evidence one click away. Pages open by `file://`, as a tab in the [shared window](#shared-window---tab), and can send the reader's answer back to the agent:
 
-It ships a dependency-free component kit (`Kit.flow`, `Kit.waterfall`, `Kit.status`, `Kit.review`, `Kit.beforeAfter`, …, see [`assets/gallery.html`](skills/explainer/assets/gallery.html)), a page skeleton, per-use-case layouts, and scripts to create, open and screenshot a page.
+- **`Kit.review`**: one card per decision, a preselected recommendation, evidence and notes, Apply / Cancel → `{action, decisions, notes}`.
+- **`Kit.feedback`**: sign-off on a plan, draft or report. Approve / Request changes with a comment, optionally a comment box under every section → `{action, comment, comments}`.
+
+<p align="center">
+  <img src="media/explainer-review.png" alt="Explainer page: a storage-migration decision with a verdict pill, KPIs, a flow diagram and Kit.review cards with a running total" width="720">
+</p>
+
+It ships a dependency-free component kit (`Kit.flow`, `Kit.line`, `Kit.waterfall`, `Kit.status`, `Kit.review`, `Kit.feedback`, `Kit.beforeAfter`, …), a page skeleton, per-use-case layouts, and scripts to create, open and screenshot a page. Every component is rendered with sample data in [`assets/gallery.html`](skills/explainer/assets/gallery.html); the page above is [`examples/explainer-review.html`](examples/explainer-review.html).
+
+<p align="center">
+  <img src="media/explainer-gallery.png" alt="Explainer component gallery: KPIs, a flow diagram, bars and an annotated line chart" width="720">
+</p>
 
 ```bash
 ln -s "$(pwd)/skills/explainer" ~/.claude/skills/explainer   # or use the installer
@@ -134,6 +145,20 @@ case $? in
   2) echo "Timed out — no response in 5 min." ;;
 esac
 ```
+
+### Your own HTML page (`--url`)
+
+When A2UI isn't enough, write the page yourself and open it by `file://` (or `http(s)://`). The page answers by posting any JSON object, which webview-cli prints on stdout before exiting:
+
+```bash
+webview-cli --url "file://$PWD/examples/form.html" --title "Approve?" --timeout 300
+```
+
+```js
+window.webkit.messageHandlers.complete.postMessage({action: "approve", note: "ship it"});
+```
+
+The bridge (`complete`, `ready`) and the stdout contract are in [`docs/protocol.md`](docs/protocol.md).
 
 ---
 
@@ -187,6 +212,10 @@ Priority dropdown, complexity radio, and notes in one native form. Agent gets st
 
 Agent generates a spec or doc. User reviews with paragraph-level comments, optionally edits the source, and submits structured feedback. Agent reads the review and can iterate.
 
+```bash
+webview-cli --markdown --comments --edits < spec.md
+```
+
 [Full example](examples/markdown-review.md)
 
 </td>
@@ -220,9 +249,9 @@ shows that choices can no longer be sent.
 Click rows, use ⌘1…⌘9 or ⌃Tab / ⌃⇧Tab to switch, and ⌘W to close a tab.
 Escape does nothing in this mode. Closing the window or quitting cancels all
 waiting clients. The hub exits after the last tab closes. The first page brings
-the window forward; later pages never take focus. If the window is active they
-select themselves; if it is in the background the tab shows as unread (●), the
-Dock icon bounces once, and a soft "Tink" plays.
+the window forward; later pages never take focus, and each one plays a soft
+"Tink". If the window is active they select themselves; if it is in the
+background the tab shows as unread (●) and the Dock icon bounces once.
 
 `--tab` requires explicit `--url` with `file://`, `http://` or `https://`.
 The first client sets `--width` / `--height` (defaults: 1180×860); `--title` and
@@ -238,7 +267,7 @@ integration is covered by the desktop smoke checklist.
 
 ## Custom name and icon
 
-Set `WEBVIEW_CLI_NAME` and `WEBVIEW_CLI_ICON` (a PNG path), or put them in `~/.config/webview-cli/name` and `~/.config/webview-cli/icon.png`. The name becomes the shared window's title; the icon replaces the Dock icon. The Dock's hover label still shows the binary name.
+Set `WEBVIEW_CLI_NAME` and `WEBVIEW_CLI_ICON` (a PNG path), or put them in `~/.config/webview-cli/name` and `~/.config/webview-cli/icon.png`. The name becomes the shared window's title and the process name; the icon replaces the Dock icon. The Dock's hover label still shows the binary name.
 
 ## Folder browser (`--folder`)
 
@@ -291,10 +320,10 @@ That's the whole approval UI above. One line per component, flat adjacency list,
 curl -sSL https://raw.githubusercontent.com/giannimassi/webview-cli/main/install.sh | bash
 ```
 
-Handles Homebrew tap + formula install + Claude Code skill install + smoke test. Flags:
+Handles Homebrew tap + formula install + Claude Code skills (`~/.claude/skills/webview` and `~/.claude/skills/explainer`, never overwriting existing ones) + smoke test. Flags:
 
-- `--with-claude-skill` — force skill install even if `~/.claude` not detected
-- `--no-claude-skill` — skip skill install
+- `--with-claude-skill` — force skills install even if `~/.claude` not detected
+- `--no-claude-skill` — skip skills install
 
 ### Homebrew only
 
@@ -311,13 +340,13 @@ cd webview-cli
 make install   # copies to ~/bin/webview-cli
 ```
 
-Requires macOS 12+ and the Swift toolchain (Xcode Command Line Tools is enough).
+Requires an Apple Silicon Mac on macOS 12+ and the Swift toolchain (Xcode Command Line Tools is enough). The build targets `arm64` only.
 
 ---
 
 ## Supported A2UI components
 
-`Text`, `TextInput`, `Button`, `Column`, `Row`, `Card`, `Select`, `Checkbox`, `RadioGroup`, `Image`, `Divider`. Subset of [Google's A2UI v0.8 standard catalog](https://a2ui.org/specification/v0.8-a2ui/).
+`Text`, `TextInput`, `Button`, `Column`, `Row`, `Card`, `Select`, `Checkbox`, `RadioGroup`, `Image`, `Divider`. Subset of [Google's A2UI v0.8 standard catalog](https://a2ui.org/specification/v0.8-a2ui/). Plus one extension, `MarkdownDoc`, which embeds the markdown review surface (comments, edits) in a form.
 
 Full prop reference: [`docs/a2ui-subset.md`](docs/a2ui-subset.md). Protocol reference: [`docs/protocol.md`](docs/protocol.md). Architecture tour: [`docs/architecture.md`](docs/architecture.md).
 
@@ -325,7 +354,7 @@ Full prop reference: [`docs/a2ui-subset.md`](docs/a2ui-subset.md). Protocol refe
 
 ## How it works
 
-One Swift file (~3,700 lines, most of it the embedded renderer and editor). `NSApplication` with `.regular` policy (Dock icon + ⌘-Tab), one `NSWindow` with a `WKWebView`, `WKScriptMessageHandler` bridging JS events to stdout, `WKURLSchemeHandler` serving an embedded renderer via `agent://`. Stdin feeds A2UI JSONL into the renderer.
+One Swift file (~3,700 lines, most of it the embedded renderer and editor). `NSApplication` with `.regular` policy (Dock icon + ⌘-Tab), one `NSWindow` with a `WKWebView`, `WKScriptMessageHandler` bridging JS events to stdout, `WKURLSchemeHandler` serving an embedded renderer via `agent://`. Stdin feeds A2UI JSONL into the renderer. With `--tab`, a detached hub process owns one shared window (an `NSTableView` sidebar beside one `WKWebView` per tab) and each client talks to it over a per-user Unix socket.
 
 The renderer itself is a few hundred lines of vanilla ES — no React, no framework, no build step. It's embedded as a string literal in the Swift binary. "What CSS framework is that?" is a frequent question. The answer is none — system fonts, `-apple-system`, CSS custom properties, ~60 lines of hand-written styles.
 
