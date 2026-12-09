@@ -1,5 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Desktop only. Uses an isolated TMPDIR so an existing hub is never affected.
+# /bin/bash on purpose: Homebrew bash 5.3 was seen hanging on the heredoc below.
 # Retains all fixtures and leaves the hub open for the manual checks below.
 set -eu
 BIN="${1:-./webview-cli}"
