@@ -3507,12 +3507,22 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
               let timeout = request["timeout"] as? Int, timeout >= 0 else {
             peer.finish("error", message: "Invalid open request"); return
         }
-        if window == nil { createWindow(request) }
+        let fresh = window == nil
+        if fresh { createWindow(request) }
         let tab: HubTab
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
         else { tab = HubTab(hub: self, key: key, session: session, url: url, title: ""); tabs.append(tab) }
         tab.reopen(request, peer: peer, url: url)
-        revealTab(tab)
+        if fresh || selected == nil || NSApp.isActive {
+            // A new window comes to the front; an active window switches to the tab without stealing focus.
+            revealTab(tab, activate: fresh)
+        } else {
+            // In the background: leave focus and the selected tab alone. The tab shows as unread,
+            // and the Dock icon bounces once.
+            refresh()
+            NSApp.requestUserAttention(.informationalRequest)
+        }
+        if !fresh { NSSound(named: "Tink")?.play() }
     }
     func disconnected(_ peer: HubPeer) {
         guard peers[peer.fd] === peer else { return }
@@ -3526,13 +3536,14 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         }
         refresh()
     }
-    func revealTab(_ tab: HubTab) {
+    func revealTab(_ tab: HubTab, activate: Bool = true) {
         selected?.webView.removeFromSuperview()
         selected = tab; tab.unread = false
         tab.webView.frame = content.bounds
         tab.webView.autoresizingMask = [.width, .height]
         content.addSubview(tab.webView)
         refresh()
+        guard activate else { return }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }

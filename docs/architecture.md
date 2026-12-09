@@ -120,7 +120,7 @@ observation. Each tab uses an ephemeral data store. Switching removes a webview
 from the content area but retains the instance, preserving form and scroll state.
 Disposal removes bridge handlers to break WebKit's handler retain cycle.
 `HubRow` supplies two truncated labels and a hover/selection close button using
-system colors. `revealTab(_:)` owns selection and app activation policy.
+system colors. `revealTab(_:activate:)` owns selection and activation. A new window comes to the front; a tab added to an existing window never takes focus: if the app is active it switches to the tab, otherwise the selection stays, the tab shows as unread (●) and the Dock icon bounces once. Every added tab plays the system "Tink" sound.
 
 Reopen cancels the old attachment and reloads the retained webview. Completion,
 timeout and disconnect release the client attachment while preserving the page.
