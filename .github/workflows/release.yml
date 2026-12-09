@@ -42,11 +42,11 @@ jobs:
       - name: Build
         run: make build
 
-      - name: Verify binary size under 300KB
+      - name: Verify binary size under 500KB (same budget as ci.yml)
         run: |
           SIZE=$(stat -f%z webview-cli)
           echo "Binary size: $SIZE bytes"
-          [ "$SIZE" -le 307200 ] || { echo "Binary exceeds 300KB budget (v0.2.0 baseline; markdown editor adds ~100KB over the v0.1.x 193KB base)"; exit 1; }
+          [ "$SIZE" -le 512000 ] || { echo "Binary exceeds 500KB budget (see ci.yml for budget history)"; exit 1; }
 
       - name: Smoke tests
         run: make test
