@@ -4,6 +4,8 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-09
+
 ### Added
 
 - Custom app name and Dock icon: `WEBVIEW_CLI_NAME` / `WEBVIEW_CLI_ICON` (PNG path), or `~/.config/webview-cli/name` and `icon.png`. The name is used as the shared window's title and the process name; the Dock hover label still shows the binary name.
