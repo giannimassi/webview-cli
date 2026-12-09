@@ -91,32 +91,26 @@ cat /tmp/spec.md | webview-cli --markdown --comments --title "Review spec v1" --
 
 Line numbers are 1-indexed against the markdown source.
 
-### Mode 4 — `html` · custom HTML via `agent://`
+### Mode 4 — `html` · your own HTML page via `file://`
 
-Best when you need visual fidelity beyond A2UI and markdown (charts, custom diffs, diagrams). The HTML page uses the same `window.webkit.messageHandlers.complete.postMessage({...})` bridge.
-
-**Before reaching for Mode 4, ask whether Mode 3 (markdown) covers the case.** Markdown renders GFM tables, fenced code, links, and lists — enough for ~80% of "show the user some formatted content" needs, with no HTML to author or debug.
-
-**Two separate Bash calls** (don't chain — the `load` command and the webview invocation sequence matters):
-
-Step 1 — write the load command to a temp file:
+Best for anything visual: explainers, investigation results, charts, diagrams, before/after diffs, per-item decision pages. Write the page (plus any CSS, JS and images next to it) into a directory and open it by absolute `file://` URL:
 
 ```bash
-HTML_B64=$(base64 < custom.html)
-printf '%s' "{\"type\":\"load\",\"resources\":{\"index.html\":\"$HTML_B64\"},\"url\":\"agent://host/index.html\"}" > /tmp/wv-load.json
+D=$(mktemp -d /tmp/wv-page.XXXX)            # write $D/index.html (+ siblings)
+webview-cli --url "file://$D/index.html" --title "..." --width 1100 --height 860 --timeout 0 \
+  > "$D/result.json" 2> "$D/stderr.log"
 ```
 
-Step 2 — invoke with `--url` flag + stdin redirect:
+What a `file://` page can do (verified on v0.3.0):
 
-```bash
-webview-cli --url "agent://host/index.html" --timeout 120 < /tmp/wv-load.json
-```
+- Sibling and absolute-path assets load (CSS, JS, images). Network loads work too, but keep pages offline-safe.
+- The `complete` bridge works: `window.webkit.messageHandlers.complete.postMessage({...})` prints `{"status":"completed","data":{...}}` and exits 0. `openExternal` opens an http(s) URL in the system browser.
+- **Not available:** `fetch()` of local files (inline your data), `alert`/`confirm`/`prompt` (silently ignored), `target=_blank`. A plain `<a href>` navigates the window away with no back button, so route links through `openExternal`.
+- Escape closes the window (`cancelled`, exit 1). JS errors print to stderr as `[js-error] ...`, the only debugger, so keep stderr.
 
-**The `--url` CLI flag is required** — without it the binary exits with usage. The stdin `load` command populates the in-memory resource map that `agent://host/...` reads from.
+Don't default to Mode 3 for explanations: markdown is for reviewing a document, while a page with a diagram or chart communicates a system, an incident or a reconciliation much faster.
 
-**Common failure — `NSURLErrorDomain error -1100`**: the resource key in the `load` command doesn't match the path in `--url`. If you use `--url "agent://host/index.html"`, the `resources` map must contain the key `"index.html"` (exact match, no leading slash). When this persistently fails, fall back to Mode 3 — pipe the rendered content as markdown instead of hand-rolling HTML.
-
-Pick Mode 4 over Mode 3 only when you need charts, syntax-highlighted diffs, images, or custom interactions. If you're writing >200 lines of HTML, consider splitting the work into a proper tool instead.
+> **`agent://` + stdin `load` does not work in `--url` mode** (all releases through v0.3.0): the stdin reader is only started in editor mode, so the resource map is empty and navigation fails with NSURLError -1100. Use `file://`.
 
 ### Mode 5 — `editor` · browse + edit files
 
@@ -223,7 +217,7 @@ For anything beyond trivial substitution, **write the JSONL in a Python generato
    - A2UI (forms/approvals/selection) — most common
    - `--markdown` — reviewing a spec / PR description / draft; simpler than A2UI when the window is only about the doc
    - URL — existing page (OAuth, external service)
-   - HTML via `agent://` — last resort for rich visuals that neither A2UI nor markdown can render
+   - HTML page via `file://` (Mode 4) — explainers and anything with charts, diagrams or images
 3. **Window size**: small forms 520×460, mid-size 620×580, full content 720×700. Tight height prevents dead space at the bottom.
 4. **Pick a `--timeout`**:
    - 120s — simple approval (user is present)
