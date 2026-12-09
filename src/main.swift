@@ -3470,6 +3470,8 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             let fd = accept(listener, nil, nil)
             if fd < 0 { return }
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            // BSD sockets inherit O_NONBLOCK from the listener; the reader below expects blocking reads.
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
             var one: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one)))
             let peer = HubPeer(fd); peers[fd] = peer
