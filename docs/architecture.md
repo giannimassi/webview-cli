@@ -12,7 +12,7 @@ Parent (shell / Claude Code / MCP server)
    │ stdout = final JSON result
    │ stderr = diagnostics
    ▼
-webview-cli (NSApplication.accessory)
+webview-cli (NSApplication.regular)
    ├── NSWindow (borderless, programmatic — no XIB)
    │    └── WKWebView
    │         ├── WKURLSchemeHandler for agent://
@@ -29,17 +29,17 @@ WKWebView cannot run without a live `NSApplication` main run loop — there is n
 
 ```swift
 let app = NSApplication.shared
-app.setActivationPolicy(.accessory)  // no Dock icon
+app.setActivationPolicy(.regular)    // Dock icon + ⌘-Tab
 app.delegate = delegate
 app.run()                            // blocks; drives the event loop
 ```
 
-`.accessory` activation policy means no Dock icon and no menu bar — the binary looks and feels like a CLI tool even though it owns a full Cocoa app internally.
+Every mode uses the `.regular` activation policy: the window gets a Dock icon (drawn by `makeAppIcon()`) and a ⌘-Tab entry, so a prompt that opens behind other windows can still be found. Earlier versions used `.accessory` (no Dock icon) for the agent-prompt modes, which made a hidden window impossible to bring back.
 
 ## Lifecycle
 
 1. `main` parses CLI args into `Config`
-2. `NSApplication` starts, activation policy set to `.accessory`
+2. `NSApplication` starts, activation policy set to `.regular`
 3. `applicationDidFinishLaunching` fires → `AppCoordinator.run()`:
    - Configures `WKWebViewConfiguration` (message handlers, user script, scheme handler)
    - Creates `NSWindow` + `WKWebView`

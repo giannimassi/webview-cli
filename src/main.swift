@@ -3087,7 +3087,7 @@ func makeAppIcon() -> NSImage {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(config.editorMode || config.folderMode ? .regular : .accessory)
+app.setActivationPolicy(.regular)
 app.applicationIconImage = makeAppIcon()
 
 let coordinator = AppCoordinator(config: config)
