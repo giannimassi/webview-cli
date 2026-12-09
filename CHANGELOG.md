@@ -4,6 +4,16 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-09
+
+### Added
+
+- **`explainer` skill** (`skills/explainer/`). Agents answer "explain X", "how does Y work", an investigation result, a reconciliation, a decision or a status overview with a one-page visual explainer opened in webview-cli via `file://`, instead of a long terminal reply. Ships a dependency-free component kit (flow, line, bars, waterfall, ledger, table, timeline, steps, options, matrix, status, before/after, per-item review cards that return choices, glossary with hover definitions), a page skeleton, page layouts per use case, `new` / `open` / `shot` scripts and a jsdom smoke test wired into `make test`. `install.sh` now installs both skills.
+
+### Fixed
+
+- **Docs: custom HTML pages open via `file://`.** The webview skill's Mode 4 and `docs/protocol.md` described loading pages with `--url agent://…` plus a stdin `load` command. That path has never worked in `--url` mode (the stdin reader is only started in editor mode, so navigation fails with NSURLError -1100). Mode 4 now documents `file://` pages and points to the explainer skill for explanations. No binary changes.
+
 ## [0.3.0] — 2026-12-09
 
 ### Changed
