@@ -239,6 +239,10 @@ webview-cli --tab --url file:///tmp/review.html --session payments --title "Paym
 webview-cli --tab --url https://example.com/report --session analytics --timeout 300
 ```
 
+<p align="center">
+  <img src="media/shared-window.png" alt="Shared window: a sidebar with three tabs labelled by session, one marked unread, and an explainer page with an Approve / Request changes bar" width="720">
+</p>
+
 Each invocation waits for its own result while its page lives in a tab in one shared
 window. The sidebar shows the session (default: current directory basename), page
 title and sent, timed out or detached state. Reopening the same session and URL
@@ -281,6 +285,10 @@ webview-cli --editor ./notes/spec.md # open a single file (its dir becomes the t
 ```
 
 Turns the same tiny binary into a native text editor — a file-tree sidebar, syntax highlighting, markdown preview with clickable links, and frontmatter shown as a metadata block. Edits save to disk in place (`⌘S`); the window stays open so you keep navigating.
+
+<p align="center">
+  <img src="media/editor.png" alt="Editor mode: a file tree on the left and a rendered markdown preview with Preview / Source tabs" width="720">
+</p>
 
 - **File tree** — lazy-expanding sidebar (dotfiles hidden, directories first). Click to open.
 - **⌘P quick-open** — fuzzy-find any file by name/path and jump to it. **⌘⇧F** — search file contents across the tree; results group by file with line numbers, click to open at the match.
