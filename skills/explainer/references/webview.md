@@ -1,0 +1,73 @@
+# webview-cli: what a page can and cannot do
+
+Verified 2026-12-09 against webview-cli v0.3.0 (`/opt/homebrew/bin/webview-cli`, source `~/dev/fun/webview-cli/src/main.swift`).
+
+## Open pages as `file://`, never `agent://`
+
+Always use `webview-cli --url "file:///abs/dir/index.html"`.
+
+`--url agent://…` with a stdin `load` command has **never worked in any release**. The `--url` branch never starts the stdin reader (it is only started in editor mode, `main.swift:606`), so the resource map is empty and the load fails with NSURLError -1100.
+
+The `/webview` skill's Mode 4 docs still describe the `agent://` path, and they blame the error on a key mismatch. That diagnosis is wrong.
+
+## Capabilities (all tested)
+
+| | |
+|---|---|
+| Sibling files (`kit.css`, `kit.js`, images) | load, also from parent dirs and other trees by absolute path |
+| `fetch()` / XHR of a local file | **fails** (`TypeError: Load failed`). Put data inline in a `<script>` block |
+| Network / CDNs | allowed, but pages must work offline, so vendor or inline everything |
+| `alert` / `confirm` / `prompt` | **silently ignored**. Build any dialog into the page |
+| `<a href>` to another page | **navigates the window away with no back button**. `kit.js` guards every link: http(s) goes to `openExternal` (system browser), and anything else that isn't `#anchor` is blocked |
+| `target=_blank` | does nothing (no UI delegate) |
+| Escape | **reserved**: it closes the window (`cancelled`, exit 1). Never bind it |
+| Dark mode | follows the system appearance through `prefers-color-scheme`. The kit tokens use `light-dark()`. `#dark` / `#light` in the URL forces one for testing |
+| JS errors | printed to stderr as `[js-error] msg at url:line`. **Keep stderr**: there is no inspector |
+| Ready signal | `Kit.ready()` posts `ready`, which prints `[ready]` on stderr and proves the script ran to the end |
+| Window | `--title`, `--width`, `--height`, `--timeout <s>` (0 = none). Undocumented: `--x`, `--y`, `--screen <n>`. The window id is printed on stderr as `[wid] <n>` |
+| Focus | every launch activates the app (Dock icon + ⌘-Tab since v0.3.0). **Each window steals focus**, so open one window per explanation, deliberately |
+| Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window activates, WKWebView focuses a tabbable element and scrolls the page to it, so the page opens mid-way. Buttons and inputs in a decision bar are fine (they sit at the bottom by design, or in a fixed footer) |
+
+## Exit contract
+
+stdout gets exactly one JSON line, then the process exits.
+
+| How it ended | stdout | exit |
+|---|---|---|
+| Page posted `complete` | `{"status":"completed","data":{…}}` | 0 |
+| User closed the window, pressed Escape or Cmd-Q | `{"status":"cancelled"}` | 1 |
+| `--timeout` elapsed | `{"status":"timeout"}` | 2 |
+| Load failed | `{"status":"error","message":"…"}` | 3 |
+
+For a read-only explainer, `cancelled` (exit 1) is the **normal** outcome. It means the user read it and closed it.
+
+## Running it without blocking the agent
+
+`scripts/open.sh` handles this. The raw form:
+
+```bash
+webview-cli --url "file://$DIR/index.html" --title "…" --width 1100 --height 860 --timeout 0 \
+  > "$DIR/result.json" 2> "$DIR/stderr.log"
+```
+
+- **Claude Code:** run it with `Bash(run_in_background: true)`. The agent keeps working and is notified when the window closes.
+- **Foreground:** Bash's 600 s cap limits `--timeout` to about 540 s.
+- **Other agents (Codex, Gemini):** append `&` and read `result.json` later.
+
+## Previewing your own page (self-check)
+
+Capture the window by id, without touching the user's screen layout:
+
+```bash
+screencapture -x -o -l<wid> shot.png    # <wid> from "[wid] <n>" on stderr
+```
+
+`scripts/shot.sh <dir>` does it: it opens the page with a short timeout, captures it, and prints the `[js-error]` lines. Look at the PNG. Collisions, empty bands and clipped labels only show up visually.
+
+## Known upstream bugs (webview-cli)
+
+These don't affect `file://` pages:
+1. `--url agent://` never reads stdin.
+2. The first navigation fires before stdin would be read.
+3. Stdin lines aren't buffered across pipe reads.
+4. The MIME map lacks jpg, webp, gif, woff2 and ico.

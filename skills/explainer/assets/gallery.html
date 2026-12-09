@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explainer Kit · component gallery</title>
+<link rel="stylesheet" href="kit.css">
+<script src="kit.js"></script>
+</head>
+<body>
+<main class="wrap">
+<header><span class="verdict note">ⓘ Component reference</span>
+<h1>One page, one clear decision</h1>
+<p class="lede">An offline briefing kit. Sample evidence covers a storage review on 9 December 2026; quantities are illustrative.</p>
+<p class="small"><a href="#dark">Dark theme</a> · <a href="#light">Light theme</a> · <a href="#review-section">Jump to review</a></p></header>
+<section><h2>Key quantities</h2><p class="caption">Kit.kpis(el, rows) — summarize the few numbers that drive the decision.</p><div data-component="kpis" id="kpis"></div></section>
+<section><h2>The mechanism</h2><p class="caption">Kit.flow(el, data) — show the path and the broken or skipped station.</p><figure><div data-component="flow" id="flow" aria-label="Upload, verify, review, reclaim"></div><figcaption>Verify cloud copies before selecting local files for removal.</figcaption></figure></section>
+<section><h2>Relative size</h2><p class="caption">Kit.bars(el, rows) — compare magnitudes using lengths and explicit values.</p><div data-component="bars" id="bars"></div></section>
+<section><h2>Change over time</h2><p class="caption">Kit.line(el, data) — show a trend, normal range, and dated interventions.</p><figure><div data-component="line" id="line" aria-label="Free disk capacity by month"></div><figcaption>Normal range 80–140 GB; the archive move restored headroom.</figcaption></figure></section>
+<section><h2>Sequence of evidence</h2><p class="caption">Kit.timeline(el, rows) — anchor findings to dates or releases.</p><ol data-component="timeline" id="timeline"></ol></section>
+<section><h2>Available actions</h2><p class="caption">Kit.options(el, rows) — compare a small number of actions and recommend one.</p><div data-component="options" id="options"></div></section>
+<section><h2>Measured inventory</h2><p class="caption">Kit.table(el, data) — show numeric evidence with computed totals and source links.</p><div data-component="table" id="table"></div></section>
+<section><h2>Capacity bridge</h2><p class="caption">Kit.waterfall(el, data) — reconcile a starting balance, signed changes, and an ending balance.</p><figure><div data-component="waterfall" id="waterfall"></div><figcaption>Each floating bar changes the preceding balance; the final total ties out.</figcaption></figure></section>
+<section><h2>Transactions</h2><p class="caption">Kit.ledger(el, data) — audit dated entries with a running balance.</p><div data-component="ledger" id="ledger"></div></section>
+<section><h2>Tradeoffs by criterion</h2><p class="caption">Kit.matrix(el, data) — compare up to five options and focus on differences.</p><div data-component="matrix" id="matrix"></div></section>
+<section><h2>Exceptions first</h2><p class="caption">Kit.status(el, data) — separate your blockers from other people's work.</p><div data-component="status" id="status"></div></section>
+<section><h2>The proposed change</h2><p class="caption">Kit.beforeAfter(el, data) — compare the result and state what stays unchanged.</p><div data-component="beforeAfter" id="beforeAfter"></div></section>
+<section><h2>Next steps</h2><p class="caption">Kit.steps(el, rows) — locate the reader in an ordered workflow.</p><div data-component="steps" id="steps"></div></section>
+<section id="review-section"><h2>Review local copies</h2><p class="caption">Kit.review(el, data) — collect per-item choices and notes, with a running total.</p><div data-component="review" id="review"></div></section>
+<section><h2>Terms</h2><p class="caption">Kit.glossary(el, definitions) — define terms and enable immediate focus/hover tooltips.</p><p>A matching <abbr>MD5</abbr> verifies the copy. A <dfn data-term="cloud-only">cloud-only</dfn> file still needs a separate backup.</p><div data-component="glossary" id="glossary"></div></section>
+<section><h2>Callouts</h2><p class="caption">CSS .callout.risk|ok|note — pair an icon with a named finding.</p>
+<div class="callout risk"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z" fill="currentColor"/></svg><div><strong>Risk: one checksum differs</strong>Leave that copy in place until it is reconciled.</div></div>
+<div class="callout ok"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/></svg><div><strong>✓ Verified: two independent copies</strong>The cloud and SSD checks match.</div></div>
+<div class="callout note"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/></svg><div><strong>ⓘ Note: totals are estimates</strong>Filesystem overhead can change the final free space.</div></div></section>
+<section><h2>Inline evidence and verdicts</h2><p class="caption">CSS .badge and .verdict — communicate certainty and the overall finding.</p>
+<p><span class="badge known">Verified</span> <span class="badge inferred">Inferred</span> <span class="badge hypothesis">Hypothesis</span> <span class="badge you">Review required</span></p>
+<p><span class="verdict ok">✓ Ready</span> <span class="verdict risk">! Needs a decision</span> <span class="verdict note">ⓘ Informational</span></p></section>
+<section><h2>Evidence</h2><p class="caption">HTML details — keep supporting observations available without leading with them.</p><details><summary>Audit boundary</summary><pre>Observation date: 2026-12-09
+Scope: three local video copies; sample data only.
+Source: offline manifest and checksum comparison.</pre></details>
+<p class="small"><a href="https://example.com/audit">External audit source</a> · <a href="#kpis">Back to quantities</a></p></section>
+</main>
+<script>
+// Inline preview avoids file reads, network requests, and external image assets.
+const PREVIEW = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="480" height="270"><rect width="480" height="270" fill="currentColor"/><text x="24" y="140" fill="white" font-family="sans-serif" font-size="28">Field trip · day 1 clip</text></svg>');
+// Function-name totalLabel is optional; the formatter receives the numeric weight sum.
+window.capacityLabel = total => 'Will free ' + total.toFixed(1) + ' GB';
+const DATA = {
+  kpis:[{v:'74 GB',l:'reclaimable local space',d:'verified copies',c:'up'},{v:'1',l:'checksum mismatch',d:'keep until resolved',c:'down'},{v:'3',l:'items reviewed',d:'as of 9 Dec',c:'flat'}],
+  flow:{nodes:['Upload','Verify MD5','Review copies','Reclaim space'],edges:['cloud stored','compare backups','apply choices'],hi:3},
+  bars:[{l:'Roadside duplicates',v:74,unit:' GB',hi:true},{l:'Bouldering duplicate',v:25,unit:' GB'},{l:'Unverified footage',v:18,unit:' GB'}],
+  line:{x:['Jul','Aug','Sep','Oct','Nov','Dec'],unit:' GB',band:{lo:80,hi:140,label:'Normal operating range'},events:[{i:4,label:'Archive moved'}],note:{i:5,t:'review today'},series:[{n:'Available',v:[130,115,98,72,148,174],hi:true},{n:'Reserve',v:[80,80,80,80,80,80]}]},
+  timeline:[{t:'10 Aug',h:'Upload interrupted',s:'Local recovery copies created',k:'bad'},{t:'13 Aug',h:'Cloud upload completed',s:'Original footage available remotely'},{t:'9 Dec',h:'Backups verified',s:'Review can proceed',k:'key'}],
+  options:[{n:'Remove verified copies',tag:'Recommended',pick:true,rows:[['Space','74 GB'],['Risk','Low after backup verification']]},{n:'Keep every copy',tag:'Conservative',rows:[['Space','0 GB'],['Risk','Capacity pressure continues']]}],
+  table:{head:['Item','Copies','Size (GB)','Evidence'],rows:[['Roadside',2,74,{html:'<span class="badge known">Verified</span>'},'https://example.com/roadside'],['Bouldering',1,25,{html:'<span class="badge inferred">Pending</span>'},'https://example.com/bouldering']],num:[1,2],total:true,links:{0:4}},
+  waterfall:{unit:' GB',start:{label:'Free before review',value:100},steps:[{label:'Verified duplicates',value:74,note:'Two roadside copies'},{label:'New capture',value:-18,note:'Keep the original'}],end:{label:'Free after review',value:156}},
+  ledger:{unit:' GB',rows:[{date:'9 Dec',item:'Starting free capacity',amount:100},{date:'9 Dec',item:'Duplicate removal',ref:'Checksum report',refUrl:'https://example.com/checks',amount:74},{date:'10 Dec',item:'New footage',amount:-18}],expectTotal:156},
+  matrix:{options:[{name:'Remove verified',pick:true},{name:'Keep everything'},{name:'Move to SSD'}],rows:[{label:'Cloud originals',cells:['Retained','Retained','Retained']},{label:'Space reclaimed',cells:['74 GB','0 GB','117 GB']},{label:'Manual work',cells:['Review once','None','Copy and verify']}]},
+  status:{stages:['Uploaded','Verified','Reviewed'],items:[{name:'Roadside',url:'https://example.com/roadside',cells:['done','done','active'],waitingOn:'you',note:'Choose how many copies to keep'},{name:'Bouldering',cells:['done','blocked','todo'],waitingOn:'other',who:'Alex',note:'SSD checksum needed'},{name:'Interview',cells:['done','done','done'],waitingOn:null},{name:'Empty test capture',cells:['done','skip','todo'],waitingOn:null}]},
+  beforeAfter:{title:'Local storage plan',before:{label:'Before',img:PREVIEW},after:{label:'After',html:'<p>Verified recovery copies removed; cloud originals and SSD backups retained.</p>'},unchanged:['Cloud originals remain available','Separate SSD backup remains intact','Unverified files stay on disk']},
+  steps:[{title:'Verify backups',state:'done',note:'Cloud and SSD checked'},{title:'Review each item',state:'active',note:'Choose a safe action',detail:'Keep any item whose evidence is incomplete.'},{title:'Resolve checksum mismatch',state:'blocked',note:'Waiting on the backup owner'},{title:'Apply choices',state:'todo'}],
+  review:{unit:' GB',totalLabel:'capacityLabel',oneAtATime:true,items:[
+    {id:'roadside',title:'DSCF1564.MOV',subtitle:'49:34 · Field trip, day 1',img:PREVIEW,evidence:[{ok:true,text:'Cloud checksum matches both copies'},{ok:true,text:'Independent SSD backup verified'}],choices:[{value:'remove',label:'Remove both local copies',hint:'Cloud and SSD copies stay.',weight:74},{value:'keep-one',label:'Keep one local copy',hint:'Retain one convenient offline copy.',weight:37},{value:'keep',label:'Leave as is',weight:0}],default:'remove'},
+    {id:'bouldering',title:'DSCF1576.MOV',subtitle:'33:57 · Field trip, day 3',evidence:[{ok:false,text:'SSD checksum has not been confirmed'}],choices:[{value:'remove',label:'Remove local copy',hint:'Unavailable until verified',weight:25},{value:'keep',label:'Leave as is',hint:'Safe until the SSD checksum is in.',weight:0}],default:'keep',disabled:['remove']}
+  ]},
+  glossary:{MD5:'A checksum used here to compare file contents; it is not an authenticity guarantee.','cloud-only':'Stored remotely without a full local copy.'}
+};
+Object.keys(DATA).forEach(name => Kit[name](name, DATA[name]));
+Kit.ready();
+</script>
+</body>
+</html>
