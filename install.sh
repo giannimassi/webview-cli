@@ -44,25 +44,24 @@ CLAUDE_DIR="$HOME/.claude/skills"
 if [[ "$INSTALL_CLAUDE_SKILL" == "no" ]]; then
   info "Skipping Claude Code skill install (--no-claude-skill)"
 elif [[ "$INSTALL_CLAUDE_SKILL" == "yes" ]] || [[ -d "$HOME/.claude" ]]; then
-  SKILL_TARGET="$CLAUDE_DIR/webview"
-  # Try cached clone first (tap directory has the repo)
-  TAP_REPO="$(brew --repository 2>/dev/null)/Library/Taps/giannimassi/homebrew-tap"
-  SKILL_SRC=""
-
-  # Fetch skill from the installed formula — Homebrew doesn't keep the source tree around, so clone fresh
-  if [[ ! -d "$SKILL_TARGET" ]]; then
-    TMP=$(mktemp -d)
-    info "Fetching Claude Code skill to $SKILL_TARGET..."
-    git clone --depth 1 --filter=blob:none --sparse https://github.com/giannimassi/webview-cli.git "$TMP/webview-cli" >/dev/null 2>&1
-    git -C "$TMP/webview-cli" sparse-checkout set skill >/dev/null 2>&1
-    mkdir -p "$CLAUDE_DIR"
-    cp -r "$TMP/webview-cli/skill" "$SKILL_TARGET"
-    rm -rf "$TMP"
-    ok "Skill installed to $SKILL_TARGET"
-    info "Restart Claude Code to pick it up. Trigger with /webview in any session."
-  else
-    warn "Skill already exists at $SKILL_TARGET — not overwriting. Delete the directory and re-run to update."
-  fi
+  # Homebrew doesn't keep the source tree, so clone the skills sparsely.
+  TMP=$(mktemp -d)
+  git clone --depth 1 --filter=blob:none --sparse https://github.com/giannimassi/webview-cli.git "$TMP/webview-cli" >/dev/null 2>&1
+  git -C "$TMP/webview-cli" sparse-checkout set skill skills/explainer >/dev/null 2>&1
+  mkdir -p "$CLAUDE_DIR"
+  for pair in "skill:webview" "skills/explainer:explainer"; do
+    src="${pair%%:*}"; name="${pair##*:}"; SKILL_TARGET="$CLAUDE_DIR/$name"
+    if [[ -e "$SKILL_TARGET" ]]; then
+      warn "Skill already exists at $SKILL_TARGET — not overwriting. Delete it and re-run to update."
+    elif [[ -d "$TMP/webview-cli/$src" ]]; then
+      cp -r "$TMP/webview-cli/$src" "$SKILL_TARGET"
+      ok "Skill installed to $SKILL_TARGET"
+    else
+      warn "Could not fetch $src; skipping the $name skill."
+    fi
+  done
+  rm -rf "$TMP"
+  info "Restart Claude Code to pick them up: /webview for forms and approvals, /explainer for visual explainer pages."
 else
   info "No ~/.claude directory detected; skipping Claude Code skill. Re-run with --with-claude-skill to force."
 fi

@@ -108,7 +108,7 @@ What a `file://` page can do (verified on v0.3.0):
 - **Not available:** `fetch()` of local files (inline your data), `alert`/`confirm`/`prompt` (silently ignored), `target=_blank`. A plain `<a href>` navigates the window away with no back button, so route links through `openExternal`.
 - Escape closes the window (`cancelled`, exit 1). JS errors print to stderr as `[js-error] ...`, the only debugger, so keep stderr.
 
-Don't default to Mode 3 for explanations: markdown is for reviewing a document, while a page with a diagram or chart communicates a system, an incident or a reconciliation much faster.
+For explanations, prefer the bundled [`explainer` skill](../skills/explainer/SKILL.md): it builds on Mode 4 with a component kit (diagrams, charts, per-item review cards) and page layouts per use case. Don't default to Mode 3 for explanations: markdown is for reviewing a document, while a page with a diagram or chart communicates a system, an incident or a reconciliation much faster.
 
 > **`agent://` + stdin `load` does not work in `--url` mode** (all releases through v0.3.0): the stdin reader is only started in editor mode, so the resource map is empty and navigation fails with NSURLError -1100. Use `file://`.
 

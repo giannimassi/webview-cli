@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- REPLACE: page title. Keep both relative asset links. -->
+<title>Your finding</title>
+<link rel="stylesheet" href="kit.css">
+<script src="kit.js"></script>
+</head>
+<body>
+<main class="wrap">
+<!-- REPLACE: finding, verdict, and one-sentence explanation. -->
+<header class="top">
+  <div><span class="verdict note">ⓘ Briefing</span>
+    <h1>State the finding here</h1>
+    <p class="lede">Explain what the reader needs to decide and why.</p>
+  </div>
+  <div id="kpis"></div>
+</header>
+<!-- REPLACE: carrying visual data and caption; choose another Kit chart if needed. -->
+<figure>
+  <div class="fig" id="picture" role="img" aria-label="The path from evidence to decision"></div>
+  <figcaption>Describe the mechanism and the evidence boundary.</figcaption>
+</figure>
+<!-- REPLACE: this section. DELETE any component you do not need. -->
+<section>
+  <h2>What to do next</h2>
+  <div id="options"></div>
+</section>
+<!-- REPLACE: reproducible evidence, source, and observation date. -->
+<details><summary>Evidence and assumptions</summary>
+  <p>Source: … · Observed: … · Scope: …</p>
+</details>
+</main>
+<script>
+// REPLACE: inline data only. Ordinary strings are escaped; html fields are trusted markup.
+const DATA = {
+  kpis: [{v:'2', l:'options to consider', d:'decision needed', c:'flat'}],
+  flow: {nodes:['Gather evidence','Compare options','Decide'],
+    edges:['verify','review'], hi:2},
+  options: [
+    {n:'Recommended next step', tag:'Recommended', pick:true,
+      rows:[['Why','Supported by the evidence'], ['Cost','Describe the tradeoff']]},
+    {n:'Keep current approach', rows:[['Why','Describe when this makes sense']]}
+  ]
+};
+Kit.kpis('kpis', DATA.kpis);
+Kit.flow('picture', DATA.flow);
+Kit.options('options', DATA.options);
+Kit.ready();
+</script>
+</body>
+</html>
