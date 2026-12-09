@@ -100,9 +100,8 @@ cat > /tmp/wv-diff.html <<'EOF'
 </body></html>
 EOF
 
-# Base64-encode and pipe via the stdin load protocol
-HTML_B64=$(base64 < /tmp/wv-diff.html)
-(echo "{\"type\":\"load\",\"resources\":{\"index.html\":\"$HTML_B64\"},\"url\":\"agent://host/index.html\"}"; cat) | webview-cli --title "Diff Review" --width 720 --height 500 --timeout 180
+# Open it by absolute file:// URL (agent:// + stdin load does not work in --url mode)
+webview-cli --url "file:///tmp/wv-diff.html" --title "Diff Review" --width 720 --height 500 --timeout 180
 ```
 
 ## Example 4: Programmatic JSONL generation (Python)

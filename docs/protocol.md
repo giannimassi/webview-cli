@@ -89,6 +89,8 @@ Any escaping path returns `{ok:false, error:"path escapes root"}`; `listAll`/`se
 
 ### `agent://` scheme (URL mode)
 
+> **Not functional in `--url` mode as of v0.3.0.** The stdin command reader is only started in editor mode, so a `load` command sent with `--url agent://...` is never read and navigation fails with NSURLError -1100. For custom HTML, write files to a directory and use `--url file:///abs/path/index.html` (sibling assets and the `complete` bridge both work). The protocol below is kept for when the reader is wired up.
+
 When using `--url`, you can pipe JSON commands on stdin to load in-process resources served via the `agent://` URL scheme. This lets an agent push arbitrary HTML/CSS/JS into the webview without an HTTP server.
 
 ```json
