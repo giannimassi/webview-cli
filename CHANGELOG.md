@@ -4,6 +4,14 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in shared tabbed window for `--tab --url`, with session labels, retained pages,
+  per-tab results and timeouts, replacement on reopen, detached-client warnings,
+  native sidebar and keyboard navigation. A detached Unix-socket hub owns the window
+  and exits after its last tab closes. Includes non-GUI client protocol tests and
+  a desktop smoke script. Existing single-window modes remain the default.
+
 ## [0.4.0] — 2026-12-09
 
 ### Added

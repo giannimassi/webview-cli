@@ -315,3 +315,55 @@ Any JSON-serializable object can be passed.
 - If the process receives SIGTERM/SIGINT before emitting, `applicationWillTerminate` writes `{"status":"cancelled"}` and exits.
 - `NSApp.terminate` is intentionally not used — exit code is preserved via direct `exit(N)`.
 - No subprocess leaks: WKWebView's GPU/network processes terminate when the parent exits.
+
+## Shared window socket protocol (`--tab`)
+
+Tab clients use Unix sockets instead of stdin. Each sends one UTF-8 JSON object
+followed by a newline:
+
+```json
+{"type":"open","url":"file:///tmp/review.html#summary","title":"Review","session":"payments","timeout":120,"key":"payments\u0000file:///tmp/review.html","width":1180,"height":860}
+```
+
+`key` is the session, a NUL separator, and the URL with only its fragment removed.
+The hub validates it rather than trusting an arbitrary client key. `timeout` is
+seconds (0 means none). Optional `width` and `height` set the first window's size;
+later opens ignore them. Frames are capped at 4 MiB. An incomplete initial frame
+has a five-second read deadline.
+
+The hub replies once, then closes the connection:
+
+```json
+{"type":"result","status":"completed","data":{"choice":"approve"}}
+{"type":"result","status":"cancelled"}
+{"type":"result","status":"timeout"}
+{"type":"result","status":"error","message":"Failed to load: …"}
+```
+
+The client removes `type`, prints exactly one existing stdout envelope and exits
+0 / 1 / 2 / 3. Missing or malformed replies produce error JSON and exit 3.
+Data can be any JSON value, including null. Hub diagnostics never reach client stdout.
+
+The socket is `$TMPDIR/wvcli-<uid>/hub.sock`, falling back to `/tmp/wvcli-<uid>/hub.sock`
+when the path would exceed `sun_path`. The directory must belong to the current
+uid, have mode 0700, and be a directory rather than a symlink. A `hub.lock` advisory
+lock serializes daemon ownership and stale-socket cleanup. ENOENT or ECONNREFUSED
+triggers detached startup and connection retries every 100 ms for up to five seconds.
+The hub uses `posix_spawn` with SETSID, `/dev/null` stdin and stdout/stderr appended
+to `hub.log`. Concurrent startup losers exit quietly. Socket descriptors close
+on exec, and socket writes suppress SIGPIPE.
+
+An open for an existing key cancels the previous waiting client, reloads the URL,
+resets the timeout, and attaches the new client. Completed and timed-out tabs stay
+open. Client EOF makes a waiting tab detached, cancels its timer and injects a
+warning banner; later submissions are ignored and logged. Completion shows
+"Sent to <session>". Each tab sends at most one final result per attachment.
+
+`complete`, `ready`, and `openExternal` are scoped to the tab. JavaScript errors
+log `[js-error] <tab-key> <message> at <url>:<line>`; ready logs `[ready] <tab-key>`.
+Only the explicit document load and same-document fragment changes navigate in
+the webview. Other http(s) link clicks open externally. Other navigation is blocked.
+
+Tab close cancels its waiting client. Last-tab close, window close, ⌘Q, SIGTERM,
+SIGINT or SIGHUP cancel remaining clients, finish bounded socket writes, unlink the
+socket and exit. Escape is ignored. The lock and log files remain for reuse.
