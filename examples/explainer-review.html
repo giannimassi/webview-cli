@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Example explainer page (fictional data) built from skills/explainer/assets/starter.html.
+     Open it with: webview-cli --url "file://$PWD/examples/explainer-review.html" --width 1180 --height 860
+     Source of media/explainer-review.png. -->
+<title>Image storage migration</title>
+<link rel="stylesheet" href="../skills/explainer/assets/kit.css">
+<script src="../skills/explainer/assets/kit.js"></script>
+</head>
+<body>
+<main class="wrap">
+<header class="top">
+  <div><span class="verdict risk">! Needs a decision</span>
+    <h1>Move two buckets now; hold the archive until a restore is tested</h1>
+    <p class="lede">Image storage is moving to a new bucket with lifecycle rules. All three buckets copied with matching checksums. Two are ready to switch; nobody has restored from the archive yet.</p>
+  </div>
+  <div id="kpis"></div>
+</header>
+<figure>
+  <div class="fig" id="picture" role="img" aria-label="Copy, verify, switch reads, retire the old bucket"></div>
+  <figcaption>Reads switch only after every object's <dfn data-term="checksum">checksum</dfn> matches. The old bucket stays read-only for 14 days.</figcaption>
+</figure>
+<section>
+  <h2>Decide bucket by bucket</h2>
+  <div id="review"></div>
+</section>
+<details><summary>Evidence: 3 buckets compared, 0 checksum mismatches (sync log)</summary>
+  <p>Source: <a href="https://example.com/storage/sync-report">sync report</a> · Observed: 9 Dec · Scope: example data only.</p>
+</details>
+<section>
+  <h2>Terms</h2>
+  <div id="glossary"></div>
+</section>
+</main>
+<script>
+// Fictional sample data. Ordinary strings are escaped by the kit.
+window.moveLabel = gb => 'Will move ' + gb.toLocaleString('en-US') + ' GB';
+const DATA = {
+  kpis: [
+    {v:'1.8 TB', l:'to move', d:'3 buckets', c:'flat'},
+    {v:'2 of 3', l:'buckets ready', d:'archive pending', c:'down'},
+    {v:'-31%', l:'storage cost', d:'after lifecycle rules', c:'up'}
+  ],
+  flow: {nodes:['Old bucket','Copy objects','Verify checksums','Switch reads','Retire old bucket'],
+    edges:['sync','compare','config change','after 14 days'], hi:3},
+  review: {totalLabel:'moveLabel', items:[
+    {id:'avatars', title:'avatars', subtitle:'120 GB · 2.1M objects',
+      evidence:[{ok:true,text:'All checksums match'},{ok:true,text:'Read test passed on staging'}],
+      choices:[{value:'move',label:'Move now',hint:'Switch reads today.',weight:120},
+               {value:'wait',label:'Wait a week',weight:0}], default:'move'},
+    {id:'product-photos', title:'product-photos', subtitle:'640 GB · 380k objects',
+      evidence:[{ok:true,text:'All checksums match'},{ok:true,text:'CDN cache warmed'}],
+      choices:[{value:'move',label:'Move now',hint:'Switch reads today.',weight:640},
+               {value:'wait',label:'Wait a week',weight:0}], default:'move'},
+    {id:'archive', title:'archive', subtitle:'1,040 GB · cold storage',
+      evidence:[{ok:true,text:'All checksums match'},{ok:false,text:'No restore has been tested'}],
+      choices:[{value:'move',label:'Move now',hint:'Unavailable until a restore is tested.',weight:1040},
+               {value:'hold',label:'Hold',hint:'Keep it on the old bucket for now.',weight:0}],
+      default:'hold', disabled:['move']}
+  ]},
+  glossary: {checksum:'A fingerprint of a file’s contents. Matching checksums mean the copy is identical to the original.'}
+};
+Kit.kpis('kpis', DATA.kpis);
+Kit.flow('picture', DATA.flow);
+Kit.review('review', DATA.review);
+Kit.glossary('glossary', DATA.glossary);
+Kit.ready();
+</script>
+</body>
+</html>
