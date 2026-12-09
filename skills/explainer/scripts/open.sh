@@ -21,12 +21,11 @@ if [ -z "$session" ]; then
 fi
 
 args=(--url "file://$dir/index.html" --timeout 0)
-[ -n "$title" ] && args+=(--title "$title")
 help="$(webview-cli --help 2>&1)"   # not piped into grep -q: SIGPIPE + pipefail would fail the check
 if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
-  args+=(--tab --session "$session")
+  args+=(--tab --session "$session"); [ -n "$title" ] && args+=(--title "$title")   # else the hub shows the page <title>
 else
-  args+=(--width "$w" --height "$h")
+  args+=(--title "${title:-Explainer}" --width "$w" --height "$h")
 fi
 webview-cli "${args[@]}" > "$dir/result.json" 2> "$dir/stderr.log"
 rc=$?

@@ -170,3 +170,13 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   check(doc.querySelector('#f button.primary').disabled, 'controls lock after sending');
   console.log('PASS feedback bar');
 }
+
+// A second Kit.feedback call must not duplicate the section comment boxes (review finding F9).
+{
+  const d4 = new JSDOM('<main><h2>A</h2><h2>B</h2><div id="f"></div></main>', {runScripts:'outside-only'});
+  d4.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d4.window.eval(source);
+  d4.window.Kit.feedback('f', {sections:true}); d4.window.Kit.feedback('f', {sections:true});
+  check(d4.window.document.querySelectorAll('.section-comment').length===2, 'second feedback call keeps one box per h2');
+  console.log('PASS feedback re-render');
+}

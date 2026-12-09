@@ -258,6 +258,7 @@
   Kit.feedback = (el,data={}) => {
     el=elOf(el); const labels={approve:data.approve||'Approve',changes:data.changes||'Request changes'};
     const sectionBoxes=[];
+    document.querySelectorAll('.section-comment').forEach(n=>n.remove()); // a second call must not duplicate them
     if(data.sections){
       document.querySelectorAll('main h2').forEach((h,i)=>{
         const name=(h.textContent||'').trim()||('Section '+(i+1)), wrap=document.createElement('div'); wrap.className='section-comment';
