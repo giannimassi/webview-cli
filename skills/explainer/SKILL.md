@@ -78,6 +78,8 @@ The folder holds `index.html` (from `assets/starter.html`) plus `kit.css` and `k
 "$S/scripts/shot.sh" "$D" 640        # narrow
 "$S/scripts/shot.sh" "$D" 1100 860 dark
 ```
+The window can't be taller than the screen, so a plain shot only shows the first screen. Give every `<section>` an `id` and shoot each one too: `"$S/scripts/shot.sh" "$D" 1100 860 <id>` scrolls to that anchor.
+
 Read each PNG and fix what you see:
 - overlapping labels
 - clipped text
@@ -154,7 +156,7 @@ The full data shapes and a live example of each are in `assets/gallery.html`.
 
 CSS-only pieces:
 - `.verdict.ok|risk|note` (the pill)
-- `.callout.risk|ok|note` (an icon box)
+- `.callout.risk|ok|note` (an icon box). It is a two-column grid, so it needs an icon and one content block: `<div class="callout note"><svg …></svg><div><strong>Title</strong>Text</div></div>` (copy it from the gallery). Bare text inside the box falls back to a plain paragraph.
 - `.badge.known|inferred|hypothesis|you`
 - `.duo` (text beside its graphic)
 - `<details>` evidence

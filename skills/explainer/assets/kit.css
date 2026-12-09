@@ -68,6 +68,7 @@ figcaption{font-size:13px;color:var(--ink2);margin-top:8px;max-width:80ch}
 /* ---- callouts (status = icon + label + colour, never colour alone) ---- */
 .callout{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px 10px;padding:12px 14px;border-radius:8px;margin:14px 0;max-width:80ch}
 .callout svg{width:20px;height:20px;margin-top:2px}
+.callout:not(:has(> svg)){display:block}
 .callout strong{display:block}
 .callout.risk{background:var(--tint-bad)}.callout.risk svg{color:var(--bad)}
 .callout.ok{background:var(--tint-good)}.callout.ok svg{color:var(--good)}
