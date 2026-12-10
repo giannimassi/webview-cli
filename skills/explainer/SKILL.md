@@ -78,7 +78,7 @@ The folder holds `index.html` (from `assets/starter.html`) plus `kit.css` and `k
 "$S/scripts/shot.sh" "$D" 640        # narrow
 "$S/scripts/shot.sh" "$D" 1100 860 dark
 ```
-The window can't be taller than the screen, so a plain shot only shows the first screen. Give every `<section>` an `id` and shoot each one too: `"$S/scripts/shot.sh" "$D" 1100 860 <id>` scrolls to that anchor.
+shot.sh renders headless (offscreen, no focus change) and captures one viewport, so a plain shot only shows the first screen. Give every `<section>` an `id` and shoot each one too: `"$S/scripts/shot.sh" "$D" 1100 860 <id>` scrolls to that anchor.
 
 Read each PNG and fix what you see:
 - overlapping labels

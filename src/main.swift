@@ -29,6 +29,7 @@ struct Config {
     var folderPath: String? = nil
     var editorMode: Bool = false
     var editorRoot: String = ""
+    var snapshot: String? = nil  // --snapshot <png>: render offscreen, write the viewport, exit
 }
 
 func parseArgs() -> Config? {
@@ -60,6 +61,9 @@ func parseArgs() -> Config? {
         case "--timeout":
             i += 1; guard i < args.count else { return nil }
             config.timeout = Int(args[i]) ?? 0
+        case "--snapshot":
+            i += 1; guard i < args.count else { return nil }
+            config.snapshot = args[i]
         case "--a2ui":
             config.a2ui = true
         case "--markdown":
@@ -110,6 +114,10 @@ func parseArgs() -> Config? {
         exit(3)
     }
     if config.hub { return config }
+    if config.snapshot != nil && (config.tab || config.url.isEmpty || config.a2ui || config.markdownMode || config.folderMode || config.editorMode) {
+        emitResult(status: "error", message: "--snapshot requires --url and no other mode")
+        exit(3)
+    }
     if config.sessionGiven && !config.tab {
         emitResult(status: "error", message: "--session requires --tab")
         exit(3)
@@ -160,6 +168,9 @@ func printUsage() {
       --width <px>       Window width (default: 1024)
       --height <px>      Window height (default: 768)
       --timeout <sec>    Session timeout, 0=none (default: 0)
+      --snapshot <png>   Render --url offscreen (no window shown, no focus taken), write the
+                         viewport to <png> once the page calls the ready handler, then exit 0.
+                         At --timeout without ready, writes it anyway and exits 2.
       --comments         Enable comments in markdown mode
       --edits            Enable edit tracking in markdown mode
       --allow-html       Allow HTML in markdown mode
@@ -542,12 +553,17 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
             ?? (screenFrame.width - CGFloat(config.width)) / 2 + screenFrame.origin.x
         let winY: CGFloat = config.y.map { screenFrame.maxY - CGFloat($0) - CGFloat(config.height) }
             ?? (screenFrame.height - CGFloat(config.height)) / 2 + screenFrame.origin.y
-        let windowRect = NSRect(x: winX, y: winY, width: CGFloat(config.width), height: CGFloat(config.height))
-        writeStderr("[window rect] x=\(Int(winX)) y=\(Int(winY)) w=\(config.width) h=\(config.height)")
+        var windowRect = NSRect(x: winX, y: winY, width: CGFloat(config.width), height: CGFloat(config.height))
+        if config.snapshot != nil {
+            // Far off every screen: the page renders, nothing appears. Borderless, so AppKit
+            // does not pull it back to keep a title bar visible.
+            windowRect.origin = NSPoint(x: -20000 - windowRect.width, y: -20000 - windowRect.height)
+        }
+        writeStderr("[window rect] x=\(Int(windowRect.origin.x)) y=\(Int(windowRect.origin.y)) w=\(config.width) h=\(config.height)")
 
         window = NSWindow(
             contentRect: windowRect,
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            styleMask: config.snapshot != nil ? [.borderless] : [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false
         )
         window.title = config.title
@@ -571,13 +587,48 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
             webView.load(URLRequest(url: url))
         }
 
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if config.snapshot != nil {
+            window.orderFrontRegardless()  // offscreen, and the app never activates
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         writeStderr("[wid] \(window.windowNumber)")
 
         if config.timeout > 0 {
             timeoutTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(config.timeout), repeats: false) { [weak self] _ in
                 self?.handleTimeout()
+            }
+        }
+    }
+
+    // MARK: - Snapshot Mode
+
+    var snapshotScheduled = false
+
+    /// Writes the current viewport to config.snapshot as PNG, then exits with `status`/`code`.
+    /// Waits `delay` first so fonts and ResizeObserver redraws settle.
+    func snapshotAndExit(status: String, code: Int32, delay: TimeInterval) {
+        guard let path = config.snapshot, !snapshotScheduled else { return }
+        snapshotScheduled = true
+        timeoutTimer?.invalidate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self else { return }
+            self.webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, error in
+                guard let image = image, let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      let png = rep.representation(using: .png, properties: [:]) else {
+                    self.emitAndExit(status: "error", message: "Snapshot failed: \(error?.localizedDescription ?? "no image")", code: 3)
+                    return
+                }
+                do {
+                    try png.write(to: URL(fileURLWithPath: path))
+                } catch {
+                    self.emitAndExit(status: "error", message: "Snapshot write failed: \(error.localizedDescription)", code: 3)
+                    return
+                }
+                writeStderr("[snapshot] \(path)")
+                self.emitAndExit(status: status, data: ["snapshot": path], code: code)
             }
         }
     }
@@ -870,9 +921,13 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
                 writeStderr("[js-error] \(errMsg) at \(errUrl):\(errLine)")
                 return
             }
+            // A snapshot run ends when the PNG is written, not when the page completes.
+            if config.snapshot != nil { return }
             emitAndExit(status: "completed", data: message.body, code: 0)
         case "ready":
             writeStderr("[ready] Page signaled ready")
+            // Only the page itself decides it is ready: an iframe's ready would capture a half-drawn page.
+            if message.frameInfo.isMainFrame { snapshotAndExit(status: "completed", code: 0, delay: 0.6) }
         case "navigate":
             if let body = message.body as? [String: Any],
                let path = body["path"] as? String {
@@ -1266,6 +1321,7 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
     }
 
     func handleTimeout() {
+        if config.snapshot != nil { snapshotAndExit(status: "timeout", code: 2, delay: 0); return }
         emitAndExit(status: "timeout", code: 2)
     }
 
@@ -3513,14 +3569,14 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
         else { tab = HubTab(hub: self, key: key, session: session, url: url, title: ""); tabs.append(tab) }
         tab.reopen(request, peer: peer, url: url)
-        if fresh || selected == nil || NSApp.isActive {
-            // A new window comes to the front; an active window switches to the tab without stealing focus.
+        if fresh || selected == nil || selected === tab {
+            // A new window comes to the front; reopening the tab already shown reloads it in place.
             revealTab(tab, activate: fresh)
         } else {
-            // In the background: leave focus and the selected tab alone. The tab shows as unread,
-            // and the Dock icon bounces once.
+            // Leave focus and the selected tab alone, even when the window is in front: the reader
+            // keeps their place. The new tab shows as unread; in the background the Dock icon bounces once.
             refresh()
-            NSApp.requestUserAttention(.informationalRequest)
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
         if !fresh { NSSound(named: "Tink")?.play() }
     }
@@ -3704,7 +3760,8 @@ if config.hub { runHub() }
 
 ProcessInfo.processInfo.processName = appName
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+// A snapshot run has no Dock icon and never becomes the active app.
+app.setActivationPolicy(config.snapshot != nil ? .accessory : .regular)
 app.applicationIconImage = appIcon()
 
 let coordinator = AppCoordinator(config: config)

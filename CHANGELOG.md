@@ -4,6 +4,14 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+### Added
+
+- `--snapshot <png>`: render `--url` offscreen and write the viewport to a PNG, with no window, Dock icon or focus change. Exits 0 after the page's ready signal, 2 at `--timeout`. The explainer's `shot.sh` uses it, falling back to a window capture on older binaries.
+
+### Changed
+
+- Shared window: a new tab no longer switches away from the tab being read, even when the window is active. It shows as unread; the Dock icon bounces only when the window is in the background.
+
 ## [0.5.3] — 2026-12-09
 
 ### Added
