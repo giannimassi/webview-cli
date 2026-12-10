@@ -2,7 +2,7 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.5.4] — 2026-12-10
 
 ### Added
 
