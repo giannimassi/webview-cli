@@ -55,7 +55,51 @@ precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUse
   == [.tab("a"), .header("G"), .tab("b"), .tab("c")])
 let onlyMoved = HubArrangement(json: ["groups": [["label": "G", "ids": ["a"]]]])!
 precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": 0])
-  == [.tab("a"), .tab("b")])
+  == [.tab("a"), .header("G"), .tab("b")])
+precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": 1])
+  == [.header("G"), .tab("a"), .tab("b")])
+// Empty inbox membership is materialized in its declared position and survives layout.
+var inbox = HubArrangement(json: ["pinned": ["p"], "inbox": "Needs you",
+    "groups": [["label": "Needs you", "ids": []], ["label": "Later", "ids": ["a"]]]])!
+precondition(hubLayout(order: ["p", "a"], arrangement: inbox, movedByUser: [], fixed: [:])
+  == [.tab("p"), .header("Later"), .tab("a")])
+inbox.place("d", in: inbox.inbox, first: true)
+let arrived: [HubRow] = [.tab("p"), .header("Needs you"), .tab("d"), .header("Later"), .tab("a")]
+precondition(hubLayout(order: ["p", "a", "d"], arrangement: inbox, movedByUser: [], fixed: [:]) == arrived)
+precondition(hubInsertIndex(rows: arrived, inbox: inbox.inbox) == 2)
+precondition(hubLayout(order: ["p", "d", "a"], arrangement: inbox, movedByUser: [], fixed: [:]) == arrived)
+inbox.place("a", in: inbox.inbox, first: true)
+precondition(inbox.groups[0].ids == ["a", "d"] && inbox.groups[1].ids.isEmpty)
+precondition(hubLayout(order: ["p", "d", "a"], arrangement: inbox, movedByUser: [], fixed: [:])
+  == [.tab("p"), .header("Needs you"), .tab("a"), .tab("d")])
+// Drag membership replaces controller pin/group membership, without duplicates.
+inbox.place("p", in: "Later")
+precondition(inbox.pinned.isEmpty && inbox.groups[1].ids == ["p"])
+inbox.place("p", in: nil)
+precondition(inbox.groups.allSatisfy { !$0.ids.contains("p") })
+// Exact controller example, followed by arrival and waiting slot reopen.
+var example = HubArrangement(json: ["pinned": ["c"], "inbox": "Needs you",
+    "notes": ["b": "why"], "groups": [["label": "Needs you", "ids": ["b"]],
+                                     ["label": "Later", "ids": ["a"]]]])!
+precondition(hubLayout(order: ["a", "b", "c"], arrangement: example, movedByUser: [], fixed: [:])
+  == [.tab("c"), .header("Needs you"), .tab("b"), .header("Later"), .tab("a")])
+example.place("d", in: example.inbox, first: true)
+let withArrival = hubLayout(order: ["c", "b", "a", "d"], arrangement: example, movedByUser: [], fixed: [:])
+precondition(withArrival == [.tab("c"), .header("Needs you"), .tab("d"), .tab("b"), .header("Later"), .tab("a")])
+// Arrival must respect a tab already fixed by a human, even at the inbox top.
+precondition(hubLayout(order: ["c", "b", "a", "d"], arrangement: example, movedByUser: ["b"], fixed: ["b": 2])
+  == [.tab("c"), .header("Needs you"), .tab("b"), .tab("d"), .header("Later"), .tab("a")])
+example.place("a", in: example.inbox, first: true)
+precondition(hubLayout(order: ["c", "d", "b", "a"], arrangement: example, movedByUser: [], fixed: [:])
+  == [.tab("c"), .header("Needs you"), .tab("a"), .tab("d"), .tab("b")])
+// Inbox can be after another group or undeclared; it must persist in either case.
+for declared in [true, false] {
+    var lateInbox = HubArrangement(json: ["groups": [["label": "First", "ids": ["a"]]]])!
+    if declared { lateInbox.groups.append(("Needs you", [])) }
+    lateInbox.place("b", in: "Needs you", first: true)
+    precondition(hubLayout(order: ["a", "b"], arrangement: lateInbox, movedByUser: [], fixed: [:])
+      == [.header("First"), .tab("a"), .header("Needs you"), .tab("b")])
+}
 // A fixed entry without the user-moved flag does not override the controller.
 precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: [], fixed: ["a": 0])
   == [.header("G"), .tab("c"), .tab("b"), .tab("a")])

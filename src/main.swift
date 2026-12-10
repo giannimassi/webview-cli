@@ -3362,6 +3362,16 @@ struct HubArrangement {
             self.groups.append((label: label, ids: ids))
         }
     }
+    // Keep membership as well as position, including an inbox with no visible header.
+    mutating func place(_ id: String, in label: String?, first: Bool = false) {
+        pinned.removeAll { $0 == id }
+        for index in groups.indices { groups[index].ids.removeAll { $0 == id } }
+        guard let label = label else { return }
+        if !groups.contains(where: { $0.label == label }) { groups.append((label, [])) }
+        let index = groups.firstIndex { $0.label == label }!
+        if first { groups[index].ids.insert(id, at: 0) }
+        else { groups[index].ids.append(id) }
+    }
 }
 
 enum HubRow: Equatable {
@@ -3384,7 +3394,7 @@ func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<S
         }
         for group in arrangement.groups {
             let ids = group.ids.filter { remaining.remove($0) != nil }
-            if !ids.isEmpty {
+            if !ids.isEmpty || group.ids.contains(where: { movedByUser.contains($0) && order.contains($0) }) {
                 rows.append(.header(group.label))
                 rows.append(contentsOf: ids.map { .tab($0) })
             }
@@ -3567,6 +3577,7 @@ final class HubRowView: NSTableCellView {
     let closeButton = NSButton(title: "×", target: nil, action: nil)
     var selected = false
     var hovering = false
+    var hasNote = false
     override init(frame: NSRect) {
         super.init(frame: frame)
         sessionLabel.font = .systemFont(ofSize: 11)
@@ -3579,8 +3590,8 @@ final class HubRowView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        sessionLabel.frame = NSRect(x: 8, y: 29, width: bounds.width - 44, height: 17)
-        titleLabel.frame = NSRect(x: 8, y: 6, width: bounds.width - 44, height: 21)
+        sessionLabel.frame = NSRect(x: 8, y: hasNote ? 6 : 29, width: bounds.width - 44, height: 17)
+        titleLabel.frame = NSRect(x: 8, y: hasNote ? 26 : 6, width: bounds.width - 44, height: 21)
         closeButton.frame = NSRect(x: bounds.width - 30, y: 15, width: 26, height: 26)
     }
     override func updateTrackingAreas() {
@@ -3601,12 +3612,16 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     var signalSources: [DispatchSourceSignal] = []
     var peers: [Int32: HubPeer] = [:]
     var tabs: [HubTab] = []
+    var arrangement: HubArrangement?
+    var rows: [HubRow] = []
+    let dragType = NSPasteboard.PasteboardType("public.text")
     var selected: HubTab?
     var window: NSWindow?
     let table = NSTableView()
     let content = NSView()
     var monitor: Any?
     var stopping = false
+    var refreshing = false
     init(dir: String, listener: Int32, lock: Int32) { self.dir = dir; self.listener = listener; self.lock = lock }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -3656,6 +3671,8 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         table.frame = NSRect(x: 0, y: 0, width: 240, height: height)
         table.autoresizingMask = [.width]
         table.headerView = nil; table.rowHeight = 56; table.dataSource = self; table.delegate = self
+        table.registerForDraggedTypes([dragType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         scroll.documentView = table
         split.addArrangedSubview(scroll); split.addArrangedSubview(content)
@@ -3704,18 +3721,62 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         case "version":
             peer.reply(["type": "version", "version": webviewCLIVersion,
                         "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]])
+        case "arrange": arrange(request, peer: peer)
         case "list":
             let date = ISO8601DateFormatter()
             date.timeZone = TimeZone(secondsFromGMT: 0)
             let items: [[String: Any]] = tabs.map { tab in
                 ["id": hubTabID(tab.key), "session": tab.session, "slot": tab.slot as Any? ?? NSNull(),
                  "url": tab.url.absoluteString, "title": tab.title, "group": tab.group as Any? ?? NSNull(),
-                 "pinned": false, "state": tab.status.rawValue, "seen": tab.seen, "display": tab.display,
+                 "pinned": arrangement?.pinned.contains(hubTabID(tab.key)) ?? false, "state": tab.status.rawValue, "seen": tab.seen, "display": tab.display,
                  "movedByUser": tab.movedByUser, "openedAt": date.string(from: tab.openedAt),
                  "updatedAt": date.string(from: tab.updatedAt)]
             }
             peer.reply(["type": "tabs", "selected": selected.map { hubTabID($0.key) } as Any? ?? NSNull(), "tabs": items])
         default: peer.finish("error", message: "Invalid open request")
+        }
+    }
+    func arrange(_ request: [String: Any], peer: HubPeer) {
+        guard var next = HubArrangement(json: request) else {
+            peer.reply(["type": "error", "message": "Invalid arrange request"]); return
+        }
+        let known = Set(tabs.map { hubTabID($0.key) })
+        let mentioned = next.pinned + next.groups.flatMap { $0.ids } + next.notes.keys.sorted()
+        var unknown: [String] = []
+        for id in mentioned where !known.contains(id) && !unknown.contains(id) { unknown.append(id) }
+        next.pinned.removeAll { !known.contains($0) }
+        next.notes = next.notes.filter { known.contains($0.key) }
+        for index in next.groups.indices { next.groups[index].ids.removeAll { !known.contains($0) } }
+        for tab in tabs {
+            let id = hubTabID(tab.key)
+            tab.note = next.notes[id]
+            if tab.movedByUser { next.place(id, in: tab.group) }
+        }
+        arrangement = next
+        // First occurrence wins, as in hubLayout; moved tabs retain their dropped group.
+        var claimed = Set(next.pinned)
+        for tab in tabs where !tab.movedByUser { tab.group = nil }
+        for group in next.groups {
+            for id in group.ids where claimed.insert(id).inserted {
+                if let tab = tabs.first(where: { hubTabID($0.key) == id }), !tab.movedByUser { tab.group = group.label }
+            }
+        }
+        layout()
+        refresh()
+        peer.reply(unknown.isEmpty ? ["type": "ok"] :
+            ["type": "error", "message": "unknown ids: " + unknown.joined(separator: ",")])
+    }
+    func layout() {
+        var fixed: [String: Int] = [:]
+        for (index, row) in rows.enumerated() {
+            if case .tab(let id) = row { fixed[id] = index }
+        }
+        rows = hubLayout(order: tabs.map { hubTabID($0.key) }, arrangement: arrangement,
+                         movedByUser: Set(tabs.filter { $0.movedByUser }.map { hubTabID($0.key) }), fixed: fixed)
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { (hubTabID($0.key), $0) })
+        tabs = rows.compactMap { row in
+            if case .tab(let id) = row { return byID[id] }
+            return nil
         }
     }
     func openTab(_ request: [String: Any]?, peer: HubPeer) {
@@ -3731,6 +3792,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         let fresh = window == nil
         if fresh { createWindow(request) }
         let tab: HubTab
+        let isNew = !tabs.contains(where: { $0.key == key })
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
         else {
             tab = HubTab(hub: self, key: key, session: session, url: url, title: "")
@@ -3738,6 +3800,19 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             tabs.append(tab)
         }
         tab.reopen(request, peer: peer, url: url)
+        let id = hubTabID(tab.key)
+        if !tab.display, let inbox = arrangement?.inbox, !tab.movedByUser {
+            arrangement?.place(id, in: inbox, first: true)
+            tab.group = inbox
+            layout()
+        } else if isNew, let group = tab.group,
+                  arrangement?.groups.contains(where: { $0.label == group }) == true {
+            arrangement?.place(id, in: group)
+            layout()
+        } else if isNew {
+            // Before arrange (or without inbox/group), preserve append-only behaviour.
+            rows.append(.tab(id))
+        }
         if fresh || selected == nil || selected === tab {
             // A new window comes to the front; reopening the tab already shown reloads it in place.
             revealTab(tab, activate: fresh)
@@ -3785,15 +3860,32 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     func windowDidBecomeKey(_ notification: Notification) { markSelectedSeen(); refresh() }
     func windowDidDeminiaturize(_ notification: Notification) { markSelectedSeen(); refresh() }
     func refresh() {
+        refreshing = true
+        defer { refreshing = false }
         table.reloadData()
-        if let selected = selected, let index = tabs.firstIndex(where: { $0 === selected }) {
+        if let selected = selected, let index = rows.firstIndex(of: .tab(hubTabID(selected.key))) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
     }
-    func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
+    func tabAtRow(_ row: Int) -> HubTab? {
+        guard rows.indices.contains(row), case .tab(let id) = rows[row] else { return nil }
+        return tabs.first { hubTabID($0.key) == id }
+    }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { tabAtRow(row) != nil }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { tabAtRow(row) == nil ? 28 : 56 }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let tab = tabs[row], view = HubRowView()
-        view.sessionLabel.stringValue = tab.session
+        guard let tab = tabAtRow(row) else {
+            if case .header(let label) = rows[row] {
+                let view = NSTextField(labelWithString: label)
+                view.font = .boldSystemFont(ofSize: 11); view.textColor = .secondaryLabelColor
+                return view
+            }
+            return nil
+        }
+        let view = HubRowView()
+        view.sessionLabel.stringValue = tab.note ?? tab.session
+        view.hasNote = tab.note != nil
         let marker = tab.state.isEmpty ? (!tab.seen ? "● " : "") : tab.state + " · "
         view.titleLabel.stringValue = marker + tab.title
         view.titleLabel.textColor = tab.state == "⌁ detached" ? .tertiaryLabelColor : .labelColor
@@ -3804,13 +3896,49 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         return view
     }
     func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !refreshing else { return }
         let row = table.selectedRow
-        if tabs.indices.contains(row), selected !== tabs[row] { revealTab(tabs[row]) }
+        if let tab = tabAtRow(row), selected !== tab { revealTab(tab) }
     }
-    @objc func closeRow(_ sender: NSButton) { if tabs.indices.contains(sender.tag) { closeTab(tabs[sender.tag]) } }
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard let tab = tabAtRow(row) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(hubTabID(tab.key), forType: dragType)
+        return item
+    }
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard info.draggingSource as? NSTableView === table,
+              let id = info.draggingPasteboard.string(forType: dragType),
+              tabs.contains(where: { hubTabID($0.key) == id }) else { return [] }
+        table.setDropRow(row, dropOperation: .above)
+        return .move
+    }
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation: NSTableView.DropOperation) -> Bool {
+        guard info.draggingSource as? NSTableView === table,
+              let id = info.draggingPasteboard.string(forType: dragType),
+              let tab = tabs.first(where: { hubTabID($0.key) == id }),
+              let old = rows.firstIndex(of: .tab(id)), (0...rows.count).contains(row) else { return false }
+        var group: String?
+        for entry in rows.prefix(row) { if case .header(let label) = entry { group = label } }
+        rows.remove(at: old)
+        rows.insert(.tab(id), at: row > old ? row - 1 : row)
+        tab.movedByUser = true; tab.group = group; tab.updatedAt = Date()
+        arrangement?.place(id, in: group)
+        // Preserve the exact drop order, removing headers emptied by the drop.
+        let present = Set(tabs.compactMap { $0.group })
+        rows.removeAll { if case .header(let label) = $0 { return !present.contains(label) }; return false }
+        let byID = Dictionary(uniqueKeysWithValues: tabs.map { (hubTabID($0.key), $0) })
+        tabs = rows.compactMap { if case .tab(let id) = $0 { return byID[id] }; return nil }
+        refresh()
+        return true
+    }
+    @objc func closeRow(_ sender: NSButton) { if let tab = tabAtRow(sender.tag) { closeTab(tab) } }
     func closeTab(_ tab: HubTab) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         tab.dispose(); tabs.remove(at: index)
+        layout()
         if tabs.isEmpty { stop(); return }
         if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)]) } else { refresh() }
     }

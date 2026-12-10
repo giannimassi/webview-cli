@@ -264,6 +264,67 @@ setTimeout(() => {
             equal(next(t for t in tabs()["tabs"] if t["session"] == "display-error")["state"], "error")
         case("display load failure returns error", display_error_case)
 
+        # Task 4 desktop coverage. Visual/manual checks after these requests:
+        # - b's second sidebar line is "why" instead of its session; the next
+        #   arrange omitting notes restores the session. Headers cannot be selected.
+        # - Command-1 selects c; Ctrl-Tab cycles tabs, skipping all headers.
+        # - Drag a tab using public.text, then arrange: it stays put, list reports
+        #   movedByUser:true and the group above the drop. Reopen clears the flag
+        #   and puts the waiting tab at the inbox top. Also try drops before the
+        #   first header, at the end, and into a group with only that moved tab.
+        def arrange_case():
+            ids = {}
+            opens = {}
+            def open_waiting(name):
+                opens[name] = opens.get(name, 0) + 1
+                title = name + str(opens[name])
+                frame = {"type": "open", "url": url, "title": title, "session": "arrange-" + name,
+                         "key": "arrange-" + name + "\0slot:main", "slot": "main", "timeout": 0}
+                conn = connect(frame)
+                tab = until(lambda: next((t for t in tabs()["tabs"] if t["session"] == frame["session"] and t["title"] == title), None))
+                ids[name] = tab["id"]
+                return conn
+            def order():
+                return [t["id"] for t in tabs()["tabs"] if t["id"] in ids.values()]
+            for name in ("a", "b", "c"):
+                open_waiting(name)
+            frame = {"type": "arrange", "pinned": [ids["c"]], "inbox": "Needs you",
+                     "groups": [{"label": "Needs you", "ids": [ids["b"]]},
+                                {"label": "Later", "ids": [ids["a"]]}], "notes": {ids["b"]: "why"}}
+            equal(request(frame), {"type": "ok"})
+            equal(order(), [ids[n] for n in ("c", "b", "a")])
+            by_id = {t["id"]: t for t in tabs()["tabs"]}
+            equal(by_id[ids["c"]]["pinned"], True)
+            equal(by_id[ids["b"]]["group"], "Needs you")
+            equal(by_id[ids["a"]]["group"], "Later")
+            unknown = dict(frame, pinned=[ids["c"], "missing-pin"],
+                           notes={"missing-note": "unknown"},
+                           groups=[{"label": "Needs you", "ids": [ids["b"], "missing-group"]},
+                                   {"label": "Later", "ids": [ids["a"]]}])
+            equal(request(unknown), {"type": "error", "message": "unknown ids: missing-pin,missing-group,missing-note"})
+            equal(order(), [ids[n] for n in ("c", "b", "a")])
+            open_waiting("d")
+            equal(order(), [ids[n] for n in ("c", "d", "b", "a")])
+            open_waiting("a")
+            equal(order(), [ids[n] for n in ("c", "a", "d", "b")])
+            equal(next(t for t in tabs()["tabs"] if t["id"] == ids["a"])["group"], "Needs you")
+            empty = {"type": "arrange", "pinned": [ids["c"]], "inbox": "Needs you",
+                     "groups": [{"label": "Needs you", "ids": []},
+                                {"label": "Later", "ids": [ids[n] for n in ("a", "d", "b")]}]}
+            equal(request(empty), {"type": "ok"})
+            open_waiting("e")
+            equal(order(), [ids[n] for n in ("c", "e", "a", "d", "b")])
+            equal(request(empty), {"type": "ok"})
+            open_waiting("b")
+            equal(order(), [ids[n] for n in ("c", "b", "a", "d", "e")])
+            equal(request({"type": "arrange"}), {"type": "ok"})
+            before = order()
+            open_waiting("a")
+            equal(order(), before)
+            open_waiting("f")
+            equal(order(), before + [ids["f"]])
+        case("arrange pins/groups, partial error, inbox arrival and reopen", arrange_case)
+
         def invalid_slot_case():
             for slot, key in [("main", "invalid\0" + url), (7, "invalid\0" + url)]:
                 equal(request({"type": "open", "url": url, "title": "Invalid", "session": "invalid",

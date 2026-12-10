@@ -338,12 +338,14 @@ has a five-second read deadline.
 Optional open fields:
 
 - `slot` (string): key becomes session + NUL + `slot:` + slot. Reopening replaces
-  URL and title in place, retaining id and sidebar position and cancelling any prior waiter.
+  URL and title, retaining id and cancelling any prior waiter. Position stays unchanged
+  before the first arrange or without an inbox; a waiting reopen otherwise joins
+  the inbox top. Reopening clears the user-drag flag.
 - `display` (boolean, default false): reply with `shown` after the first page load;
   the tab has no waiting client. Load failure still returns `error`.
 - `group` (string): stored for a new tab and returned in `list`; ignored on reopen.
-  Before the first arrangement, it does not change sidebar order. Group placement
-  under an arrangement is part of the later arrange implementation.
+  Before the first arrangement, it does not change sidebar order. After arrange,
+  a new tab joins that group if it exists; waiting tabs take inbox precedence.
 
 `--display` does not require `--slot`; `--group` does not require `--display`.
 All three CLI flags require `--tab`; violations emit error JSON and exit 3 with
@@ -390,7 +392,7 @@ Tab close cancels its waiting client. Last-tab close, window close, ⌘Q, SIGTER
 SIGINT or SIGHUP cancel remaining clients, finish bounded socket writes, unlink the
 socket and exit. Escape is ignored. The lock and log files remain for reuse.
 
-### Control requests: version and list
+### Control requests: version, list and arrange
 
 A control connection sends one newline-terminated JSON object, receives one reply,
 then closes. Unknown fields are ignored. Unknown or invalid `type` values, a
@@ -412,7 +414,7 @@ A newly started hub supports the same handshake. Clients without these flags
 send the legacy open frame directly, preserving compatibility with older hubs.
 
 This is the 0.6.0 version handshake; the feature list is fixed by that protocol.
-The control implementation currently handles `version` and `list`; the remaining
+The control implementation currently handles `version`, `list` and `arrange`; the remaining
 0.6.0 operations are being added separately. Older hubs return the invalid-open
 error to a version request and must be restarted after upgrading. No new CLI
 subcommands are added in this implementation step; controllers use the socket.
@@ -427,12 +429,14 @@ hub key (UTF-8 session, NUL, then URL without fragment or `slot:` + slot).
 Tabs are returned in sidebar order; `selected` is the selected id, or null when
 no tab is selected. An empty hub replies `{"type":"tabs","selected":null,"tabs":[]}`.
 `slot` and `group` are strings when set, otherwise null. `display` records the
-open mode; `pinned` and `movedByUser` are currently false.
+open mode; `pinned` records membership in the arrangement's pin list, and
+`movedByUser` records a sidebar drag since the most recent open.
 
 `state` uses `waiting`, `completed`, `timeout`, `detached`, `shown`, or `error`.
 `shown` means a display-only tab finished its first page load. `openedAt` records tab creation;
 `updatedAt` records the latest open, title, state, or seen change. Both timestamps
-are ISO-8601 UTC strings. Reopening retains the id, position and `openedAt`.
+are ISO-8601 UTC strings. Reopening retains the id and `openedAt`; inbox placement
+can change its position.
 
 `seen` records whether, since its last open, the tab has been selected while the
 window was key and visible, with neither the app hidden nor the window minimized.
@@ -440,6 +444,47 @@ Selection alone does not mark a background tab seen. Window focus and restoratio
 also check the selected tab. Reopening resets `seen` to false before checking
 whether it is currently visible to the user. The waiting tab's dot shows while
 `seen` is false.
+
+### Arrange and sidebar interaction
+
+Send an arrangement on its own control connection:
+
+```json
+{"type":"arrange","pinned":["c"],"inbox":"Needs you","groups":[{"label":"Needs you","ids":["b"]},{"label":"Later","ids":["a"]}],"notes":{"b":"why"}}
+```
+
+Use actual tab ids from list in place of a, b and c. Each arrange replaces the
+previous arrangement. Omitted pinned/groups/notes default to empty; omitted inbox
+disables inbox placement. Malformed pinned/groups receive
+`{"type":"error","message":"Invalid arrange request"}` without changing the layout.
+
+Pinned tabs come first in the given order, followed by groups in the given order.
+Each nonempty group has a non-selectable header; a group containing only tabs
+dragged into it still has a header. Remaining tabs retain their relative order
+after the named groups, without a header. Duplicate ids appear only once (pins
+take precedence over groups, then the first group wins). Notes replace the session
+line in sidebar cells, and the next arrange clears notes it omits.
+
+The reply is `{"type":"ok"}`. Unknown ids in pinned, groups or notes do not prevent
+applying known ids; the reply is
+`{"type":"error","message":"unknown ids: <comma-separated>"}`. Unknown ids are
+deduplicated in encounter order: pinned, group ids, then sorted note keys.
+
+After arrange, a new waiting tab or a reopen attaching a waiting client goes to
+the inbox group's top. The hub stores this membership so subsequent layout passes
+retain it. An empty inbox materializes at its declared group position on arrival.
+If the inbox label has no declared group, the hub adds it after the declared groups.
+Before the first arrange, new tabs append and reopens stay in place. Without an
+inbox, new tabs append unless they request an existing group, and reopens stay put.
+Display tabs do not receive inbox placement.
+
+Drag a tab to reorder it. Local drags use pasteboard type `public.text` carrying
+the tab id. Headers cannot be dragged or selected. A drop assigns the group of the
+header above the drop row, or null before any header, and sets `movedByUser:true`.
+It also removes the tab from the pin list. Later arrangements and inbox placement
+preserve user-moved positions and groups. Reopening clears the flag and allows
+inbox placement again. Command-1 through Command-9 and Ctrl-Tab (Shift to reverse)
+select tabs in sidebar order, skipping headers.
 
 Desktop validation: `make hub-control-smoke` starts an isolated hub and cleans up
 only its own child process. It is intentionally excluded from `make test`.
