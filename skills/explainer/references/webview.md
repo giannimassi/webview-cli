@@ -23,7 +23,7 @@ Always use `webview-cli --url "file:///abs/dir/index.html"`.
 | JS errors | printed to stderr as `[js-error] msg at url:line`. **Keep stderr**: there is no inspector |
 | Ready signal | `Kit.ready()` posts `ready`, which prints `[ready]` on stderr and proves the script ran to the end |
 | Window | `--title`, `--width`, `--height`, `--timeout <s>` (0 = none). Undocumented: `--x`, `--y`, `--screen <n>`. The window id is printed on stderr as `[wid] <n>` |
-| Focus | single-window mode activates the app on every launch: **each window steals focus**. In the shared window (`--tab`) only the first page comes to the front; later pages arrive as tabs without taking focus (unread ●, one Dock bounce, a soft "Tink"), so opening several pages is safe |
+| Focus | single-window mode activates the app on every launch: **each window steals focus**. In the shared window (`--tab`) only the first page comes to the front; later pages arrive as tabs without taking focus or switching the tab being read (unread ●, a soft "Tink", one Dock bounce when in the background), so opening several pages is safe |
 | Tabbable elements | **don't add `tabIndex` to inline elements** (terms, badges). When the window or tab activates, WKWebView focuses a field and scrolls the page to it, so the page opens mid-way. `kit.js` undoes any focus that no click or key press inside the page asked for (it restores the scroll position), so kit controls and `Kit.feedback` are safe; hand-written pages that skip `kit.js` are not |
 
 ## Exit contract
@@ -40,7 +40,7 @@ stdout gets exactly one JSON line, then the process exits.
 
 For a read-only explainer, `cancelled` (exit 1) is the **normal** outcome. It means the user read it and closed it.
 
-**Shared window (`--tab`, webview-cli 0.5+).** Pages from every session open as tabs of one window owned by a background hub. Escape does nothing there (closing a tab is ⌘W or ×). After `complete` the tab stays open, marked "✓ sent". If your process dies, the tab stays readable but is marked "detached" and further clicks are not sent. `[ready]` and `[js-error]` lines go to the hub log (`$TMPDIR/wvcli-<uid>/hub.log`), not to your stderr, so self-check with `shot.sh`, which uses a window of its own.
+**Shared window (`--tab`, webview-cli 0.5+).** Pages from every session open as tabs of one window owned by a background hub. Escape does nothing there (closing a tab is ⌘W or ×). After `complete` the tab stays open, marked "✓ sent". If your process dies, the tab stays readable but is marked "detached" and further clicks are not sent. `[ready]` and `[js-error]` lines go to the hub log (`$TMPDIR/wvcli-<uid>/hub.log`), not to your stderr, so self-check with `shot.sh`, which renders headless.
 
 ## Running it without blocking the agent
 
@@ -57,13 +57,13 @@ webview-cli --url "file://$DIR/index.html" --title "…" --width 1100 --height 8
 
 ## Previewing your own page (self-check)
 
-Capture the window by id, without touching the user's screen layout:
+Render the page offscreen, with nothing on screen and no change of focus:
 
 ```bash
-screencapture -x -o -l<wid> shot.png    # <wid> from "[wid] <n>" on stderr
+webview-cli --url "file://$D/index.html" --width 1100 --height 860 --timeout 7 --snapshot shot.png
 ```
 
-`scripts/shot.sh <dir>` does it: it opens the page with a short timeout, captures it, and prints the `[js-error]` lines. Look at the PNG. Collisions, empty bands and clipped labels only show up visually.
+`scripts/shot.sh <dir>` does it and prints `ready` and the `[js-error]` lines. With an older webview-cli (no `--snapshot`) it falls back to a short-lived window captured with `screencapture -l <wid>`. Look at the PNG. Collisions, empty bands and clipped labels only show up visually.
 
 ## Known bugs
 

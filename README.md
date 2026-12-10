@@ -232,6 +232,18 @@ Review a spec AND pick options in one window. Comments, edits, and form fields t
 
 </table>
 
+## Headless snapshot (`--snapshot`)
+
+```bash
+webview-cli --url "file://$PWD/page.html" --width 1100 --height 860 --timeout 7 --snapshot shot.png
+```
+
+Renders the page offscreen in the same WebKit engine, with no window on screen, no Dock
+icon and no change of focus. It writes the viewport (2x on Retina) once the page posts to
+`window.webkit.messageHandlers.ready`, then exits 0; `[ready]` and `[js-error]` lines go to
+stderr as usual. At `--timeout` without a ready signal it writes the PNG anyway and exits 2.
+Add a `#anchor` to the URL to shoot one section. Works with `--url` only.
+
 ## Shared window (`--tab`)
 
 ```bash
@@ -254,8 +266,8 @@ Click rows, use ⌘1…⌘9 or ⌃Tab / ⌃⇧Tab to switch, and ⌘W to close a
 Escape does nothing in this mode. Closing the window or quitting cancels all
 waiting clients. The hub exits after the last tab closes. The first page brings
 the window forward; later pages never take focus, and each one plays a soft
-"Tink". If the window is active they select themselves; if it is in the
-background the tab shows as unread (●) and the Dock icon bounces once.
+"Tink". They never switch away from the tab you are reading: a new tab shows as
+unread (●), and if the window is in the background the Dock icon bounces once.
 
 `--tab` requires explicit `--url` with `file://`, `http://` or `https://`.
 The first client sets `--width` / `--height` (defaults: 1180×860); `--title` and
