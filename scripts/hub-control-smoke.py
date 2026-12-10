@@ -86,9 +86,11 @@ def main():
             return sockpath.exists()
         until(hub_ready)
 
-    def close_and_assert_shutdown(ids):
+    def close_and_assert_shutdown(ids, waiting=None):
         equal(request({"type": "close", "ids": ids, "force": True}),
               {"type": "closed", "closed": ids, "refused": [], "unknown": []})
+        if waiting is not None:
+            equal(read_reply(waiting), {"type": "result", "status": "cancelled"})
         hub.wait(timeout=8)
         equal(hub.returncode, 0)
         assert not sockpath.exists(), "last close left socket behind"
@@ -408,18 +410,62 @@ setTimeout(() => {
             close_and_assert_shutdown(ids)
         case("one forced batch closes several tabs through the last and exits cleanly", batch_last_close_case)
 
+        def background_selected_close_case():
+            equal(hub.poll(), 0)
+            assert not sockpath.exists(), "previous hub left socket behind"
+            start_hub()
+            waiters = []
+            for name in ("selected", "unseen"):
+                waiters.append(connect({"type": "open", "url": url, "title": name,
+                                        "session": name, "key": name + "\0" + url, "timeout": 0}))
+                until(lambda: len(tabs()["tabs"]) == len(waiters))
+            before = tabs()
+            selected, replacement = before["tabs"]
+            equal(before["selected"], selected["id"])
+            equal(replacement["seen"], False)
+
+            # AppKit queries avoid System Events/Accessibility permissions. Activate
+            # Finder and wait for focus to settle before exercising the controller.
+            def appkit(script):
+                result = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e",
+                                         "ObjC.import('AppKit'); " + script],
+                                        capture_output=True, text=True, timeout=5)
+                equal(result.returncode, 0)
+                return int(result.stdout.strip())
+            finder_pid = appkit("var finder = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.finder').firstObject; "
+                                "finder.activateWithOptions(3); finder.processIdentifier;")
+            def frontmost():
+                return appkit("$.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;")
+            until(lambda: frontmost() == finder_pid)
+            assert finder_pid != hub.pid
+            time.sleep(0.3)
+            equal(frontmost(), finder_pid)
+            equal(request({"type": "close", "ids": [selected["id"]], "force": True}),
+                  {"type": "closed", "closed": [selected["id"]], "refused": [], "unknown": []})
+            equal(read_reply(waiters[0]), {"type": "result", "status": "cancelled"})
+            # Recheck after queued AppKit events as well as immediately after close.
+            for _ in range(3):
+                after = tabs()
+                equal(after["selected"], replacement["id"])
+                equal([t["id"] for t in after["tabs"]], [replacement["id"]])
+                equal(after["tabs"][0]["seen"], False)
+                equal(frontmost(), finder_pid)
+                time.sleep(0.1)
+            close_and_assert_shutdown([replacement["id"]], waiting=waiters[1])
+        case("background selected close preserves unread replacement and frontmost app", background_selected_close_case)
+
         def single_last_close_case():
             # Start a fresh owned hub only after the previous hub fully shut down.
             equal(hub.poll(), 0)
             assert not sockpath.exists(), "previous hub left socket behind"
             start_hub()
             equal(tabs(), {"type": "tabs", "selected": None, "tabs": []})
-            connect({"type": "open", "url": url, "title": "Last tab", "session": "close-last",
-                     "key": "close-last\0" + url, "timeout": 0})
+            waiting = connect({"type": "open", "url": url, "title": "Last tab", "session": "close-last",
+                               "key": "close-last\0" + url, "timeout": 0})
             last = until(lambda: tabs()["tabs"])
             equal(len(last), 1)
             equal(last[0]["state"], "waiting")
-            close_and_assert_shutdown([last[0]["id"]])
+            close_and_assert_shutdown([last[0]["id"]], waiting=waiting)
         case("single-id forced close of the last tab exits cleanly", single_last_close_case)
     except Exception as exc:
         failures += 1

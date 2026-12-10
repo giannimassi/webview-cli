@@ -3898,7 +3898,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         for id in ids {
             guard let tab = tabs.first(where: { hubTabID($0.key) == id }) else { unknown.append(id); continue }
             if tab.status == .waiting && !force { refused.append(id); continue }
-            closeTab(tab, stopWhenEmpty: false)
+            closeTab(tab, stopWhenEmpty: false, activate: false)
             closed.append(id)
         }
         // Finish the controller before stop() cancels all remaining peers.
@@ -4115,7 +4115,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         return true
     }
     @objc func closeRow(_ sender: NSButton) { if let tab = tabAtRow(sender.tag) { closeTab(tab) } }
-    func closeTab(_ tab: HubTab, stopWhenEmpty: Bool = true) {
+    func closeTab(_ tab: HubTab, stopWhenEmpty: Bool = true, activate: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         let id = hubTabID(tab.key)
         tab.dispose(); tabs.remove(at: index)
@@ -4125,7 +4125,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if tabs.isEmpty { selected = nil }
         layout()
         if tabs.isEmpty { if stopWhenEmpty { stop() }; return }
-        if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)]) } else { refresh() }
+        if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)], activate: activate) } else { refresh() }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { stop(); return .terminateCancel }
