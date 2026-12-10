@@ -394,7 +394,7 @@ Tab close cancels its waiting client. Last-tab close, window close, ⌘Q, SIGTER
 SIGINT or SIGHUP cancel remaining clients, finish bounded socket writes, unlink the
 socket and exit. Escape is ignored. The lock and log files remain for reuse.
 
-### Control requests: version, list and arrange
+### Control requests: version, list, arrange and close
 
 A control connection sends one newline-terminated JSON object, receives one reply,
 then closes. Unknown fields are ignored. Unknown or invalid `type` values, a
@@ -416,10 +416,10 @@ A newly started hub supports the same handshake. Clients without these flags
 send the legacy open frame directly, preserving compatibility with older hubs.
 
 This is the 0.6.0 version handshake; the feature list is fixed by that protocol.
-The control implementation currently handles `version`, `list` and `arrange`; the remaining
-0.6.0 operations are being added separately. Older hubs return the invalid-open
-error to a version request and must be restarted after upgrading. No new CLI
-subcommands are added in this implementation step; controllers use the socket.
+The control implementation handles `version`, `list`, `arrange` and `close`.
+The live-tab `update` handler is pending; the CLI already sends its frame.
+Older hubs return the invalid-open error to a version request and must be
+restarted after upgrading.
 
 ```json
 {"type":"list"}
@@ -502,3 +502,57 @@ select tabs in sidebar order, skipping headers.
 
 Desktop validation: `make hub-control-smoke` starts an isolated hub and cleans up
 only its own child process. It is intentionally excluded from `make test`.
+
+### Close
+
+```json
+{"type":"close","ids":["0123456789abcdef","missing"],"force":false}
+{"type":"closed","closed":[],"refused":["0123456789abcdef"],"unknown":["missing"]}
+```
+
+Each id is processed in request order. Tabs in state `waiting` are refused unless
+`force` is true (default false); all other states can be closed. Forced closure
+uses the same path as the sidebar x: a waiting client receives
+`{"type":"result","status":"cancelled"}` and exits 1. Closing removes arrangement
+membership and notes, recaptures moved-tab anchors, and lays out remaining tabs.
+Each response array preserves request order. Repeated ids are processed in sequence:
+a duplicate of an already closed id is unknown; repeated waiting ids are refused
+unless forced. An empty ids array succeeds without shutting down an empty hub.
+Missing ids or ids other than an array of strings receive
+`{"type":"error","message":"Invalid close request"}` without closing anything.
+Closing the last tab replies `closed` before the hub shuts down and unlinks its socket.
+
+### Controller CLI
+
+```bash
+webview-cli hub version
+webview-cli hub list
+webview-cli hub arrange < arrangement.json
+webview-cli hub close <id>... [--force]
+webview-cli hub update <id> < update.json
+```
+
+These subcommands are parsed before other modes. Each sends one frame over one
+connection, with no version preflight. Version/list send only `type`. Close sends
+`type`, `ids`, and a boolean `force`. Arrange reads one JSON object from stdin,
+replaces its `type` with `arrange`, and sends it. Update accepts any one JSON value
+from stdin and sends `{"type":"update","id":"<id>","data":<stdin JSON>}`.
+Until the live-tab handler is implemented, update receives the invalid-open reply.
+
+Hub commands **never start a hub**, acquire the startup lock, or remove stale
+sockets. They resolve the same secure directory and long-path fallback as tab
+clients. With no socket or a refused connection, `hub list` prints
+`{"type":"tabs","selected":null,"tabs":[]}` and exits 0. Every other command prints
+`{"status":"error","message":"no shared window is open"}` and exits 1.
+
+A valid reply object with a nonempty string `type` is printed verbatim as one JSON
+line, including the `type` field. Exit 0 for replies other than `type:error`, and
+exit 1 for `type:error` (including partially applied arrangements). Invalid JSON,
+a non-object, missing/invalid type, EOF, an incomplete frame or a five-second
+socket timeout produces error JSON and exit 3. The 0.5.4
+`{"type":"result","status":"error","message":"Invalid open request"}` reply instead
+produces error JSON and exits 3 with
+`the shared window is running an older webview-cli; close the window once and retry`.
+Unknown subcommands, bad arguments, or invalid stdin JSON print error JSON,
+exit 3, and print a usage line on stderr. These controller exit codes are separate
+from the tab-client result exit codes above.

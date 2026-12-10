@@ -157,6 +157,7 @@ func parseArgs() -> Config? {
 func printUsage() {
     let usage = """
     Usage: webview-cli [--url <url>] [--a2ui] [--markdown] [options]
+           webview-cli hub version|list|arrange|close <id>... [--force]|update <id>
 
     Opens a native macOS webview. The page signals completion by calling:
       window.webkit.messageHandlers.complete.postMessage({...})
@@ -175,6 +176,16 @@ func printUsage() {
                          following. Edits save to disk in place.
 
       --hub              Internal: shared window daemon
+
+    Hub control (never starts a shared window):
+      hub version       Print hub version and features
+      hub list          Print tabs (empty list if no shared window is open)
+      hub arrange       Read one arrangement JSON object from stdin
+      hub close <id>... [--force]
+                        Close tabs; waiting tabs require --force (cancels client)
+      hub update <id>   Send stdin JSON data (live-tab handler pending)
+      Replies are one JSON line, unchanged. Exit 0=reply, 1=error/no hub,
+      3=bad arguments, malformed reply, or older hub.
 
     Options:
       --tab              Open --url in the shared tabbed window
@@ -3186,7 +3197,7 @@ func hubWrite(_ fd: Int32, _ object: [String: Any]) -> Bool {
 }
 
 // One framing implementation for both peers; capped to avoid unbounded malformed input.
-func hubReadLine(_ fd: Int32) -> [String: Any]? {
+func hubReadFrame(_ fd: Int32) -> Data? {
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 8192)
     while data.count <= 4 * 1024 * 1024 {
@@ -3197,11 +3208,75 @@ func hubReadLine(_ fd: Int32) -> [String: Any]? {
         if let newline = chunk.firstIndex(of: 10) {
             data.append(contentsOf: chunk.prefix(newline))
             guard data.count <= 4 * 1024 * 1024 else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            return data
         }
         data.append(contentsOf: chunk)
     }
     return nil
+}
+
+func hubReadLine(_ fd: Int32) -> [String: Any]? {
+    guard let data = hubReadFrame(fd) else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+// Controller requests deliberately bypass runHubClient's startup/retry path.
+func runHubCommand(_ args: [String]) -> Never {
+    func fail(_ message: String, usage: Bool = false) -> Never {
+        emitResult(status: "error", message: message)
+        if usage { writeStderr("Usage: webview-cli hub version|list|arrange|close <id>... [--force]|update <id>") }
+        exit(3)
+    }
+    guard let command = args.first else { fail("Missing hub subcommand", usage: true) }
+    let rest = Array(args.dropFirst())
+    var request: [String: Any] = ["type": command]
+    switch command {
+    case "version", "list", "arrange":
+        guard rest.isEmpty else { fail("Unexpected hub arguments", usage: true) }
+    case "close":
+        let ids = rest.filter { $0 != "--force" }
+        guard !ids.isEmpty, ids.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") }),
+              rest.filter({ $0 == "--force" }).count <= 1 else { fail("Invalid hub close arguments", usage: true) }
+        request["ids"] = ids; request["force"] = rest.contains("--force")
+    case "update":
+        guard rest.count == 1, !rest[0].isEmpty, !rest[0].hasPrefix("-") else { fail("hub update requires one id", usage: true) }
+        request["id"] = rest[0]
+    default: fail("Unknown hub subcommand: " + command, usage: true)
+    }
+    if command == "arrange" || command == "update" {
+        let data = FileHandle.standardInput.readDataToEndOfFile()
+        guard let json = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            fail("Invalid stdin JSON", usage: true)
+        }
+        if command == "arrange" {
+            guard let object = json as? [String: Any] else { fail("hub arrange requires a JSON object", usage: true) }
+            request = object; request["type"] = "arrange"
+        } else { request["data"] = json }
+    }
+    do {
+        let dir = try hubDirectory()
+        let fd = hubConnect(dir + "/hub.sock")
+        guard fd >= 0 else {
+            guard errno == ENOENT || errno == ECONNREFUSED else { fail("Cannot connect to hub: \(String(cString: strerror(errno)))") }
+            if command == "list" {
+                writeStdout("{\"type\":\"tabs\",\"selected\":null,\"tabs\":[]}"); exit(0)
+            }
+            emitResult(status: "error", message: "no shared window is open"); exit(1)
+        }
+        defer { close(fd) }
+        var deadline = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &deadline, socklen_t(MemoryLayout.size(ofValue: deadline)))
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &deadline, socklen_t(MemoryLayout.size(ofValue: deadline)))
+        guard hubWrite(fd, request), let data = hubReadFrame(fd),
+              let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let type = reply["type"] as? String, !type.isEmpty,
+              let line = String(data: data, encoding: .utf8) else { fail("Hub disconnected without a valid reply") }
+        if type == "result", reply["status"] as? String == "error", reply["message"] as? String == "Invalid open request" {
+            fail("the shared window is running an older webview-cli; close the window once and retry")
+        }
+        writeStdout(line)
+        exit(type == "error" ? 1 : 0)
+    } catch { fail(error.localizedDescription) }
 }
 
 func hubKey(session: String, url: URL) -> String {
@@ -3799,6 +3874,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             peer.reply(["type": "version", "version": webviewCLIVersion,
                         "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]])
         case "arrange": arrange(request, peer: peer)
+        case "close": closeTabs(request, peer: peer)
         case "list":
             let date = ISO8601DateFormatter()
             date.timeZone = TimeZone(secondsFromGMT: 0)
@@ -3812,6 +3888,22 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             peer.reply(["type": "tabs", "selected": selected.map { hubTabID($0.key) } as Any? ?? NSNull(), "tabs": items])
         default: peer.finish("error", message: "Invalid open request")
         }
+    }
+    func closeTabs(_ request: [String: Any], peer: HubPeer) {
+        guard let ids = request["ids"] as? [String] else {
+            peer.reply(["type": "error", "message": "Invalid close request"]); return
+        }
+        let force = request["force"] as? Bool ?? false
+        var closed: [String] = [], refused: [String] = [], unknown: [String] = []
+        for id in ids {
+            guard let tab = tabs.first(where: { hubTabID($0.key) == id }) else { unknown.append(id); continue }
+            if tab.status == .waiting && !force { refused.append(id); continue }
+            closeTab(tab, stopWhenEmpty: false)
+            closed.append(id)
+        }
+        // Finish the controller before stop() cancels all remaining peers.
+        peer.reply(["type": "closed", "closed": closed, "refused": refused, "unknown": unknown])
+        if tabs.isEmpty && !closed.isEmpty { stop() }
     }
     func arrange(_ request: [String: Any], peer: HubPeer) {
         guard var next = HubArrangement(json: request) else {
@@ -3853,6 +3945,8 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         rows = hubLayout(order: tabs.map { hubTabID($0.key) }, arrangement: arrangement,
                          movedByUser: Set(tabs.filter { $0.movedByUser }.map { hubTabID($0.key) }), fixed: fixed)
         syncTabsFromRows()
+        // Keep AppKit's cached row count in sync, including the last-close path.
+        refresh()
     }
     func captureMovedAnchors() {
         let anchors = hubAnchors(rows: rows)
@@ -3965,6 +4059,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { tabAtRow(row) != nil }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { tabAtRow(row) == nil ? 28 : 56 }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row) else { return nil }
         guard let tab = tabAtRow(row) else {
             if case .header(let label) = rows[row] {
                 let view = NSTextField(labelWithString: label)
@@ -4020,15 +4115,16 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         return true
     }
     @objc func closeRow(_ sender: NSButton) { if let tab = tabAtRow(sender.tag) { closeTab(tab) } }
-    func closeTab(_ tab: HubTab) {
+    func closeTab(_ tab: HubTab, stopWhenEmpty: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         let id = hubTabID(tab.key)
         tab.dispose(); tabs.remove(at: index)
         rows.removeAll { $0 == .tab(id) }
         arrangement?.remove(id)
         captureMovedAnchors()
+        if tabs.isEmpty { selected = nil }
         layout()
-        if tabs.isEmpty { stop(); return }
+        if tabs.isEmpty { if stopWhenEmpty { stop() }; return }
         if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)]) } else { refresh() }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { stop(); return false }
@@ -4070,6 +4166,10 @@ func runHub() -> Never {
 }
 
 // MARK: - Main
+
+if CommandLine.arguments.dropFirst().first == "hub" {
+    runHubCommand(Array(CommandLine.arguments.dropFirst(2)))
+}
 
 guard let config = parseArgs() else {
     printUsage()

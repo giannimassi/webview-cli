@@ -77,13 +77,24 @@ def main():
     def equal(actual, expected):
         assert actual == expected, f"{actual!r} != {expected!r}"
 
-    try:
+    def start_hub():
         # Direct child ownership is stronger than discovering a pid by process name.
+        nonlocal hub
         hub = subprocess.Popen([binary, "--hub"], env=env, stdout=log, stderr=log)
         def hub_ready():
             assert hub.poll() is None, "hub exited before socket"
             return sockpath.exists()
         until(hub_ready)
+
+    def close_and_assert_shutdown(ids):
+        equal(request({"type": "close", "ids": ids, "force": True}),
+              {"type": "closed", "closed": ids, "refused": [], "unknown": []})
+        hub.wait(timeout=8)
+        equal(hub.returncode, 0)
+        assert not sockpath.exists(), "last close left socket behind"
+
+    try:
+        start_hub()
         case("version", lambda: equal(request({"type": "version"}), {
             "type": "version", "version": "0.6.0",
             "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]}))
@@ -343,15 +354,86 @@ setTimeout(() => {
             equal(next(t for t in tabs()["tabs"] if t["id"] == ids["c"])["pinned"], True)
         case("arrange pins/groups, partial error, inbox arrival and reopen", arrange_case)
 
+        def close_case():
+            client = subprocess.Popen([binary, "--tab", "--url", url, "--session", "close-waiting"],
+                                      env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+            clients.append(client)
+            waiting = until(lambda: next((t for t in tabs()["tabs"] if t["session"] == "close-waiting"), None))
+            id = waiting["id"]
+            equal(request({"type": "close", "ids": [id], "force": False}),
+                  {"type": "closed", "closed": [], "refused": [id], "unknown": []})
+            equal(client.poll(), None)
+            equal(next(t for t in tabs()["tabs"] if t["id"] == id)["state"], "waiting")
+            equal(request({"type": "close", "ids": ["missing-first", id, "missing-last"], "force": True}),
+                  {"type": "closed", "closed": [id], "refused": [], "unknown": ["missing-first", "missing-last"]})
+            output, _ = client.communicate(timeout=5)
+            equal(client.returncode, 1)
+            equal(json.loads(output), {"status": "cancelled"})
+            assert all(t["id"] != id for t in tabs()["tabs"])
+            # Synthetic page completion is a protocol fixture for the completed state.
+            completed_page = root / "completed.html"
+            completed_page.write_text("<!doctype html><script>window.webkit.messageHandlers.complete.postMessage({fixture:true})</script>")
+            complete_url = completed_page.as_uri()
+            equal(request({"type": "open", "url": complete_url, "title": "Completed", "session": "close-completed",
+                           "key": "close-completed\0" + complete_url, "timeout": 0}),
+                  {"type": "result", "status": "completed", "data": {"fixture": True}})
+            completed = next(t for t in tabs()["tabs"] if t["session"] == "close-completed")
+            equal(completed["state"], "completed")
+            equal(request({"type": "close", "ids": [completed["id"]], "force": False}),
+                  {"type": "closed", "closed": [completed["id"]], "refused": [], "unknown": []})
+            for ids in [None, "not-an-array", [id, 7], [None]]:
+                equal(request({"type": "close", "ids": ids}),
+                      {"type": "error", "message": "Invalid close request"})
+            equal(request({"type": "close"}), {"type": "error", "message": "Invalid close request"})
+            equal(request({"type": "close", "ids": []}),
+                  {"type": "closed", "closed": [], "refused": [], "unknown": []})
+        case("close refusal, forced cancellation, completed close, unknown ids and validation", close_case)
+
+        def cli_list_case():
+            result = subprocess.run([binary, "hub", "list"], env=env, capture_output=True, text=True, timeout=8)
+            equal(result.returncode, 0)
+            equal(len(result.stdout.splitlines()), 1)
+            equal(json.loads(result.stdout), tabs())
+        case("hub list CLI equals raw list reply", cli_list_case)
+
         def invalid_slot_case():
             for slot, key in [("main", "invalid\0" + url), (7, "invalid\0" + url)]:
                 equal(request({"type": "open", "url": url, "title": "Invalid", "session": "invalid",
                                "key": key, "slot": slot, "timeout": 0}), invalid)
         case("slot key and type validation", invalid_slot_case)
+
+        def batch_last_close_case():
+            ids = [t["id"] for t in tabs()["tabs"]]
+            assert len(ids) >= 3, "batch regression requires several tabs"
+            close_and_assert_shutdown(ids)
+        case("one forced batch closes several tabs through the last and exits cleanly", batch_last_close_case)
+
+        def single_last_close_case():
+            # Start a fresh owned hub only after the previous hub fully shut down.
+            equal(hub.poll(), 0)
+            assert not sockpath.exists(), "previous hub left socket behind"
+            start_hub()
+            equal(tabs(), {"type": "tabs", "selected": None, "tabs": []})
+            connect({"type": "open", "url": url, "title": "Last tab", "session": "close-last",
+                     "key": "close-last\0" + url, "timeout": 0})
+            last = until(lambda: tabs()["tabs"])
+            equal(len(last), 1)
+            equal(last[0]["state"], "waiting")
+            close_and_assert_shutdown([last[0]["id"]])
+        case("single-id forced close of the last tab exits cleanly", single_last_close_case)
     except Exception as exc:
         failures += 1
         print(f"FAIL: setup or transport: {exc}", flush=True)
     finally:
+        # Close through the protocol first, including the last-tab reply/shutdown.
+        if hub is not None and hub.poll() is None:
+            try:
+                ids = [t["id"] for t in tabs()["tabs"]]
+                if ids:
+                    close_and_assert_shutdown(ids)
+            except Exception as exc:
+                failures += 1
+                print(f"FAIL: protocol teardown: {exc}", flush=True)
         for conn in connections:
             conn.close()
         if hub is not None:

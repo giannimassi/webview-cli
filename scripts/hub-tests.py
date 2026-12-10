@@ -17,8 +17,8 @@ import atexit, shutil
 atexit.register(shutil.rmtree, root, ignore_errors=True)
 
 
-def run(args, env=None):
-    return subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=8)
+def run(args, env=None, input=None):
+    return subprocess.run([binary, *args], env=env, input=input, capture_output=True, text=True, timeout=8)
 
 
 for args in [ ['--tab', '--markdown', 'x'], ['--tab'], ['--tab', 'https://example.com'],
@@ -32,6 +32,8 @@ help_result = run(['--help'])
 assert help_result.returncode == 0
 assert '--tab' in help_result.stderr and '--session' in help_result.stderr
 assert 'Internal' in help_result.stderr
+for text in ['hub version', 'hub list', 'hub arrange', 'hub close', 'hub update', 'never starts']:
+    assert text in help_result.stderr, text
 for url in ['agent://host/a', 'javascript:alert(1)', 'https://', 'nonsense', 'file://']:
     p = run(['--tab', '--url', url])
     assert p.returncode == 3 and json.loads(p.stdout)['status'] == 'error'
@@ -206,4 +208,106 @@ symlink_temp.mkdir()
 p = run(['--tab', '--url', 'https://example.com'], dict(os.environ, TMPDIR=str(symlink_temp)))
 assert p.returncode == 3 and 'Unsafe hub directory' in json.loads(p.stdout)['message']
 print('PASS: unsafe directory modes and symlink rejected without starting AppKit', flush=True)
+
+# Controller commands use exactly one connection, preserve reply bytes, and never start a hub.
+controller_cases = [
+    (["version"], None, {"type": "version"}, b'{ "type" : "version", "version":"0.6.0" }\n', 0),
+    (["list"], None, {"type": "list"}, b'{"type":"tabs","selected":null,"tabs":[]}\n', 0),
+    (["arrange"], '{"type":"open","groups":[],"notes":{"a":"日本語"}}',
+     {"type": "arrange", "groups": [], "notes": {"a": "日本語"}}, b'{"type":"ok"}\n', 0),
+    (["close", "b", "a"], None, {"type": "close", "ids": ["b", "a"], "force": False},
+     b'{"type":"closed","closed":["b"],"refused":["a"],"unknown":[]}\n', 0),
+    (["close", "--force", "a", "b"], None, {"type": "close", "ids": ["a", "b"], "force": True},
+     b'{"type":"closed","closed":["a","b"],"refused":[],"unknown":[]}\n', 0),
+    (["update", "a"], '[1,null,"日本語"]', {"type": "update", "id": "a", "data": [1, None, "日本語"]},
+     b'{"type":"error","message":"not live"}\n', 1),
+    (["update", "a"], 'null', {"type": "update", "id": "a", "data": None},
+     b'{"type":"result","status":"error","message":"Invalid open request"}\n', 3),
+    (["list"], None, {"type": "list"}, b'{"type":"error","message":"failure"}\n', 1),
+]
+controller_cases.append((["close", "a", "--force"], None,
+                         {"type": "close", "ids": ["a"], "force": True}, b'{"type":"closed"}\n', 0))
+for stdin in ['{"text":"日本語"}', 'true', '17', '"text"']:
+    controller_cases.append((["update", "a"], stdin,
+                             {"type": "update", "id": "a", "data": json.loads(stdin)}, b'{"type":"ok"}\n', 0))
+for reply in [b'bad json\n', b'[]\n', b'{}\n', b'{"type":7}\n', b'{"type":""}\n', b'', b'{"type":"ok"}']:
+    controller_cases.append((["list"], None, {"type": "list"}, reply, 3))
+for index, (args, stdin, expected, reply, code) in enumerate(controller_cases):
+    temp = root / ("control-" + str(index))
+    directory = temp / f"wvcli-{os.getuid()}"
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / "hub.sock"))
+    server.listen(2)
+    received, failures = [], []
+    def serve_control():
+        try:
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(8)
+                received.append(json.loads(connection.makefile("rb").readline()))
+                for byte in reply:
+                    connection.sendall(bytes([byte]))
+            server.settimeout(0.1)
+            try:
+                extra, _ = server.accept()
+                extra.close()
+                failures.append("unexpected second connection")
+            except socket.timeout:
+                pass
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+    thread = threading.Thread(target=serve_control)
+    thread.start()
+    p = run(["hub", *args], dict(os.environ, TMPDIR=str(temp)), stdin)
+    thread.join(9)
+    assert not thread.is_alive() and not failures, (args, failures)
+    assert received == [expected], (args, received)
+    assert p.returncode == code and len(p.stdout.splitlines()) == 1, (args, reply, p)
+    if code != 3:
+        assert p.stdout == reply.decode(), (args, p)
+    elif b'Invalid open request' in reply:
+        assert json.loads(p.stdout) == {"status": "error", "message": older}, p
+    else:
+        assert json.loads(p.stdout)["status"] == "error", p
+print("PASS: hub command frames, stdin JSON, verbatim replies, error/older/malformed exits", flush=True)
+
+for index, (args, stdin) in enumerate([
+    ([], None), (["bogus"], None), (["version", "extra"], None), (["list", "--tab"], None),
+    (["close"], None), (["close", "--force"], None), (["close", "a", "--bogus"], None),
+    (["close", "a", "--force", "--force"], None), (["update"], None),
+    (["update", "a", "b"], '{}'), (["update", "--force"], '{}'),
+    (["arrange", "extra"], '{}'), (["arrange"], '[]'), (["arrange"], '{} {}'),
+    (["arrange"], ''), (["update", "a"], 'bad json'),
+]):
+    temp = root / ("bad-control-" + str(index))
+    temp.mkdir()
+    p = run(["hub", *args], dict(os.environ, TMPDIR=str(temp)), stdin)
+    assert p.returncode == 3 and json.loads(p.stdout)["status"] == "error", (args, p)
+    assert "Usage: webview-cli hub" in p.stderr, (args, p)
+    assert not list(temp.rglob("hub.sock")) and not list(temp.rglob("hub.log"))
+
+for refused in [False, True]:
+    for subcommand in ["list", "version", "arrange", "close", "update"]:
+        temp = root / ("absent-" + str(refused) + subcommand)
+        temp.mkdir()
+        sockpath = temp / f"wvcli-{os.getuid()}" / "hub.sock"
+        assert len(os.fsencode(sockpath)) < 104
+        if refused:
+            sockpath.parent.mkdir(mode=0o700)
+            stale = socket.socket(socket.AF_UNIX)
+            stale.bind(str(sockpath))
+            stale.close()
+        args = ["hub", subcommand] + (["a"] if subcommand in ["close", "update"] else [])
+        p = run(args, dict(os.environ, TMPDIR=str(temp)), '{}')
+        expected = ({"type": "tabs", "selected": None, "tabs": []} if subcommand == "list" else
+                    {"status": "error", "message": "no shared window is open"})
+        assert p.returncode == (0 if subcommand == "list" else 1), (args, p)
+        assert json.loads(p.stdout) == expected and len(p.stdout.splitlines()) == 1, (args, p)
+        assert not list(temp.rglob("hub.log")) and not list(temp.rglob("hub.lock")), args
+        assert sockpath.exists() == refused, args
+print("PASS: hub bad args and ENOENT/ECONNREFUSED matrix; no hub socket/log/lock created", flush=True)
 print('All hub non-GUI tests pass', flush=True)
