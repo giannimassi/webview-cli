@@ -3362,6 +3362,11 @@ struct HubArrangement {
             self.groups.append((label: label, ids: ids))
         }
     }
+    mutating func remove(_ id: String) {
+        pinned.removeAll { $0 == id }
+        for index in groups.indices { groups[index].ids.removeAll { $0 == id } }
+        notes.removeValue(forKey: id)
+    }
     // Keep membership as well as position, including an inbox with no visible header.
     mutating func place(_ id: String, in label: String?, first: Bool = false) {
         pinned.removeAll { $0 == id }
@@ -3379,34 +3384,66 @@ enum HubRow: Equatable {
     case tab(String)
 }
 
-func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<String>, fixed: [String: Int]) -> [HubRow] {
-    // Reserve moved tabs before applying groups so their fixed row wins over membership.
-    let reserved = order.enumerated().filter { movedByUser.contains($0.element) && fixed[$0.element] != nil }
-        .sorted {
-            let left = fixed[$0.element]!, right = fixed[$1.element]!
-            return left == right ? $0.offset < $1.offset : left < right
+struct HubAnchor: Equatable {
+    var section: String?
+    var offset: Int
+}
+
+func hubAnchors(rows: [HubRow]) -> [String: HubAnchor] {
+    var anchors: [String: HubAnchor] = [:]
+    var section: String?
+    var offset = 0
+    for row in rows {
+        switch row {
+        case .header(let label): section = label; offset = 0
+        case .tab(let id):
+            anchors[id] = HubAnchor(section: section, offset: offset)
+            offset += 1
         }
-    var remaining = Set(order).subtracting(reserved.map { $0.element })
-    var rows: [HubRow] = []
+    }
+    return anchors
+}
+
+func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<String>, fixed: [String: HubAnchor]) -> [HubRow] {
+    let reserved = order.filter { movedByUser.contains($0) && fixed[$0] != nil }
+    var remaining = Set(order).subtracting(reserved)
+    var pinned: [String] = []
+    var sections: [(label: String, ids: [String])] = []
     if let arrangement = arrangement {
-        for id in arrangement.pinned where remaining.remove(id) != nil {
-            rows.append(.tab(id))
-        }
+        pinned = arrangement.pinned.filter { remaining.remove($0) != nil }
         for group in arrangement.groups {
             let ids = group.ids.filter { remaining.remove($0) != nil }
-            if !ids.isEmpty || group.ids.contains(where: { movedByUser.contains($0) && order.contains($0) }) {
-                rows.append(.header(group.label))
-                rows.append(contentsOf: ids.map { .tab($0) })
-            }
+            if let index = sections.firstIndex(where: { $0.label == group.label }) {
+                sections[index].ids.append(contentsOf: ids)
+            } else { sections.append((group.label, ids)) }
         }
     }
-    for id in order where remaining.remove(id) != nil {
-        rows.append(.tab(id))
+    var trailing = order.filter { remaining.remove($0) != nil }
+    // Without headers the entire sidebar is the zone above the first header.
+    if !sections.contains(where: { !$0.ids.isEmpty }) &&
+        !reserved.contains(where: { fixed[$0]?.section != nil }) {
+        pinned.append(contentsOf: trailing); trailing = []
     }
-    // Ascending insertion preserves valid row indices; clamp stale indices after removals.
-    for entry in reserved {
-        rows.insert(.tab(entry.element), at: max(0, min(fixed[entry.element]!, rows.count)))
+    let sorted = reserved.enumerated().sorted {
+        let left = fixed[$0.element]!.offset, right = fixed[$1.element]!.offset
+        return left == right ? $0.offset < $1.offset : left < right
     }
+    for entry in sorted {
+        let anchor = fixed[entry.element]!
+        if let label = anchor.section {
+            if !sections.contains(where: { $0.label == label }) { sections.append((label, [])) }
+            let index = sections.firstIndex { $0.label == label }!
+            sections[index].ids.insert(entry.element, at: max(0, min(anchor.offset, sections[index].ids.count)))
+        } else {
+            pinned.insert(entry.element, at: max(0, min(anchor.offset, pinned.count)))
+        }
+    }
+    var rows = pinned.map { HubRow.tab($0) }
+    for section in sections where !section.ids.isEmpty {
+        rows.append(.header(section.label))
+        rows.append(contentsOf: section.ids.map { .tab($0) })
+    }
+    rows.append(contentsOf: trailing.map { .tab($0) })
     return rows
 }
 
@@ -3438,6 +3475,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var live = false
     var note: String?
     var movedByUser = false
+    var anchor: HubAnchor?
     var seen = false
     let openedAt = Date()
     var updatedAt = Date()
@@ -3478,7 +3516,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if display { displayOpener = peer } else { self.peer = peer }
         self.url = url
         title = request["title"] as? String ?? "webview-cli"
-        state = ""; banner = ""; seen = false; movedByUser = false
+        state = ""; banner = ""; seen = false
         status = .waiting
         acceptingMessages = false; allowInitialNavigation = true
         webView.stopLoading()
@@ -3750,7 +3788,10 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         for tab in tabs {
             let id = hubTabID(tab.key)
             tab.note = next.notes[id]
-            if tab.movedByUser { next.place(id, in: tab.group) }
+            if tab.movedByUser {
+                next.place(id, in: tab.anchor?.section)
+                if tab.anchor?.section == nil { next.pinned.append(id) }
+            }
         }
         arrangement = next
         // First occurrence wins, as in hubLayout; moved tabs retain their dropped group.
@@ -3767,12 +3808,18 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             ["type": "error", "message": "unknown ids: " + unknown.joined(separator: ",")])
     }
     func layout() {
-        var fixed: [String: Int] = [:]
-        for (index, row) in rows.enumerated() {
-            if case .tab(let id) = row { fixed[id] = index }
-        }
+        let fixed = Dictionary(uniqueKeysWithValues: tabs.compactMap { tab in
+            tab.anchor.map { (hubTabID(tab.key), $0) }
+        })
         rows = hubLayout(order: tabs.map { hubTabID($0.key) }, arrangement: arrangement,
                          movedByUser: Set(tabs.filter { $0.movedByUser }.map { hubTabID($0.key) }), fixed: fixed)
+        syncTabsFromRows()
+    }
+    func captureMovedAnchors() {
+        let anchors = hubAnchors(rows: rows)
+        for tab in tabs where tab.movedByUser { tab.anchor = anchors[hubTabID(tab.key)] }
+    }
+    func syncTabsFromRows() {
         let byID = Dictionary(uniqueKeysWithValues: tabs.map { (hubTabID($0.key), $0) })
         tabs = rows.compactMap { row in
             if case .tab(let id) = row { return byID[id] }
@@ -3799,9 +3846,10 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             tab.slot = request["slot"] as? String; tab.group = request["group"] as? String
             tabs.append(tab)
         }
+        let wasMovedByUser = tab.movedByUser
         tab.reopen(request, peer: peer, url: url)
         let id = hubTabID(tab.key)
-        if !tab.display, let inbox = arrangement?.inbox, !tab.movedByUser {
+        if !tab.display, let inbox = arrangement?.inbox, !wasMovedByUser {
             arrangement?.place(id, in: inbox, first: true)
             tab.group = inbox
             layout()
@@ -3813,6 +3861,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             // Before arrange (or without inbox/group), preserve append-only behaviour.
             rows.append(.tab(id))
         }
+        tab.movedByUser = false; tab.anchor = nil
         if fresh || selected == nil || selected === tab {
             // A new window comes to the front; reopening the tab already shown reloads it in place.
             revealTab(tab, activate: fresh)
@@ -3925,19 +3974,25 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         rows.remove(at: old)
         rows.insert(.tab(id), at: row > old ? row - 1 : row)
         tab.movedByUser = true; tab.group = group; tab.updatedAt = Date()
+        if arrangement == nil { arrangement = HubArrangement(json: [:]) }
         arrangement?.place(id, in: group)
+        if group == nil { arrangement?.pinned.append(id) }
         // Preserve the exact drop order, removing headers emptied by the drop.
         let present = Set(tabs.compactMap { $0.group })
         rows.removeAll { if case .header(let label) = $0 { return !present.contains(label) }; return false }
-        let byID = Dictionary(uniqueKeysWithValues: tabs.map { (hubTabID($0.key), $0) })
-        tabs = rows.compactMap { if case .tab(let id) = $0 { return byID[id] }; return nil }
+        captureMovedAnchors()
+        syncTabsFromRows()
         refresh()
         return true
     }
     @objc func closeRow(_ sender: NSButton) { if let tab = tabAtRow(sender.tag) { closeTab(tab) } }
     func closeTab(_ tab: HubTab) {
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        let id = hubTabID(tab.key)
         tab.dispose(); tabs.remove(at: index)
+        rows.removeAll { $0 == .tab(id) }
+        arrangement?.remove(id)
+        captureMovedAnchors()
         layout()
         if tabs.isEmpty { stop(); return }
         if selected === tab { selected = nil; revealTab(tabs[min(index, tabs.count-1)]) } else { refresh() }

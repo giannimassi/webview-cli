@@ -269,9 +269,17 @@ setTimeout(() => {
         #   arrange omitting notes restores the session. Headers cannot be selected.
         # - Command-1 selects c; Ctrl-Tab cycles tabs, skipping all headers.
         # - Drag a tab using public.text, then arrange: it stays put, list reports
-        #   movedByUser:true and the group above the drop. Reopen clears the flag
-        #   and puts the waiting tab at the inbox top. Also try drops before the
-        #   first header, at the end, and into a group with only that moved tab.
+        #   movedByUser:true and the group above the drop. Reopen stays in place
+        #   (no inbox move), clears the flag, then the next arrange may move it.
+        # - With empty Needs you and Later [a,b], drag b just below Later, then
+        #   open d: expect Needs you [d], Later [b,a]. Remove the inbox member:
+        #   b must remain under Later. A moved-only section retains its header.
+        # - Drop above the first header: list must report pinned:true, including
+        #   after arrange. Also try end drops and offsets clamped after removals.
+        # - SKIP automated close regressions I1/I2: no close request until Task 5.
+        #   Manually close a row above a dragged tab before arrange: order stays.
+        #   Pin/note/group a tab, close it, reopen its key without inbox: appended,
+        #   unpinned, no stale note/group, and no jump on the next layout.
         def arrange_case():
             ids = {}
             opens = {}
@@ -323,6 +331,16 @@ setTimeout(() => {
             equal(order(), before)
             open_waiting("f")
             equal(order(), before + [ids["f"]])
+            # A pinned display reopen has no inbox placement and retains its pin.
+            equal(request({"type": "arrange", "pinned": [ids["c"]], "inbox": "Needs you",
+                           "groups": [{"label": "Needs you", "ids": [ids["b"]]}]}), {"type": "ok"})
+            before = order()
+            equal(request({"type": "open", "url": url, "title": "Pinned display",
+                           "session": "arrange-c", "key": "arrange-c\0slot:main",
+                           "slot": "main", "timeout": 0, "display": True}),
+                  {"type": "result", "status": "shown"})
+            equal(order(), before)
+            equal(next(t for t in tabs()["tabs"] if t["id"] == ids["c"])["pinned"], True)
         case("arrange pins/groups, partial error, inbox arrival and reopen", arrange_case)
 
         def invalid_slot_case():

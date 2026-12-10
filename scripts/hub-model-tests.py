@@ -25,7 +25,7 @@ precondition(!hubSeen(selected: true, windowKey: false, windowVisible: true, min
 precondition(!hubSeen(selected: true, windowKey: true, windowVisible: true, miniaturized: true))
 precondition(hubSeen(selected: true, windowKey: true, windowVisible: true, miniaturized: false))
 let reversed = HubArrangement(json: ["groups": [["label": "G", "ids": ["c", "b", "a"]]]])!
-precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a"], fixed: ["a": 0])
+precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a"], fixed: ["a": HubAnchor(section: nil, offset: 0)])
   == [.tab("a"), .header("G"), .tab("c"), .tab("b")])
 
 let empty = HubArrangement(json: [:])!
@@ -50,13 +50,13 @@ let duplicates = HubArrangement(json: ["pinned": ["missing", "b", "b"], "groups"
 ]])!
 precondition(hubLayout(order: ["a", "b", "c", "d", "e"], arrangement: duplicates, movedByUser: [], fixed: [:])
   == [.tab("b"), .header("G"), .tab("c"), .tab("a"), .tab("d"), .tab("e")])
-precondition(hubLayout(order: [], arrangement: duplicates, movedByUser: ["missing"], fixed: ["missing": 0]).isEmpty)
-precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a", "b"], fixed: ["a": 0, "b": 2])
+precondition(hubLayout(order: [], arrangement: duplicates, movedByUser: ["missing"], fixed: ["missing": HubAnchor(section: nil, offset: 0)]).isEmpty)
+precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a", "b"], fixed: ["a": HubAnchor(section: nil, offset: 0), "b": HubAnchor(section: "G", offset: 0)])
   == [.tab("a"), .header("G"), .tab("b"), .tab("c")])
 let onlyMoved = HubArrangement(json: ["groups": [["label": "G", "ids": ["a"]]]])!
-precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": 0])
-  == [.tab("a"), .header("G"), .tab("b")])
-precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": 1])
+precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": HubAnchor(section: nil, offset: 0)])
+  == [.tab("a"), .tab("b")])
+precondition(hubLayout(order: ["a", "b"], arrangement: onlyMoved, movedByUser: ["a"], fixed: ["a": HubAnchor(section: "G", offset: 0)])
   == [.header("G"), .tab("a"), .tab("b")])
 // Empty inbox membership is materialized in its declared position and survives layout.
 var inbox = HubArrangement(json: ["pinned": ["p"], "inbox": "Needs you",
@@ -87,7 +87,7 @@ example.place("d", in: example.inbox, first: true)
 let withArrival = hubLayout(order: ["c", "b", "a", "d"], arrangement: example, movedByUser: [], fixed: [:])
 precondition(withArrival == [.tab("c"), .header("Needs you"), .tab("d"), .tab("b"), .header("Later"), .tab("a")])
 // Arrival must respect a tab already fixed by a human, even at the inbox top.
-precondition(hubLayout(order: ["c", "b", "a", "d"], arrangement: example, movedByUser: ["b"], fixed: ["b": 2])
+precondition(hubLayout(order: ["c", "b", "a", "d"], arrangement: example, movedByUser: ["b"], fixed: ["b": HubAnchor(section: "Needs you", offset: 0)])
   == [.tab("c"), .header("Needs you"), .tab("b"), .tab("d"), .header("Later"), .tab("a")])
 example.place("a", in: example.inbox, first: true)
 precondition(hubLayout(order: ["c", "d", "b", "a"], arrangement: example, movedByUser: [], fixed: [:])
@@ -101,15 +101,66 @@ for declared in [true, false] {
       == [.header("First"), .tab("a"), .header("Needs you"), .tab("b")])
 }
 // A fixed entry without the user-moved flag does not override the controller.
-precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: [], fixed: ["a": 0])
+precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: [], fixed: ["a": HubAnchor(section: nil, offset: 0)])
   == [.header("G"), .tab("c"), .tab("b"), .tab("a")])
-precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": 1])
+precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": HubAnchor(section: nil, offset: 1)])
   == [.tab("b"), .tab("a")])
-// Stale indices are clamped to the available rows.
-precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": -1])
+// Stale offsets are clamped inside their section.
+precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": HubAnchor(section: nil, offset: -1)])
   == [.tab("a"), .tab("b")])
-precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": Int.max])
+precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: ["a"], fixed: ["a": HubAnchor(section: nil, offset: Int.max)])
   == [.tab("b"), .tab("a")])
+// Reviewer trace: a newly visible inbox header cannot steal a moved Later tab.
+var trace = HubArrangement(json: ["inbox": "Needs you", "groups": [
+    ["label": "Needs you", "ids": []], ["label": "Later", "ids": ["a", "b"]]
+]])!
+let dropped: [HubRow] = [.header("Later"), .tab("b"), .tab("a")]
+let anchors = hubAnchors(rows: dropped)
+precondition(anchors["b"] == HubAnchor(section: "Later", offset: 0))
+trace.place("d", in: trace.inbox, first: true)
+let traceResult: [HubRow] = [.header("Needs you"), .tab("d"), .header("Later"), .tab("b"), .tab("a")]
+precondition(hubLayout(order: ["b", "a", "d"], arrangement: trace, movedByUser: ["b"], fixed: anchors) == traceResult)
+trace.remove("d")
+precondition(hubLayout(order: ["b", "a"], arrangement: trace, movedByUser: ["b"], fixed: anchors) == dropped)
+// An anchor materializes an omitted section even if it has no ordinary members.
+precondition(hubLayout(order: ["a", "b"], arrangement: empty, movedByUser: ["b"], fixed: anchors)
+    == [.header("Later"), .tab("b"), .tab("a")])
+for offset in [-1, 0, 1, Int.max] {
+    let result = hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a"],
+                          fixed: ["a": HubAnchor(section: "G", offset: offset)])
+    let expected: [HubRow] = offset <= 0 ? [.header("G"), .tab("a"), .tab("c"), .tab("b")] :
+        offset == 1 ? [.header("G"), .tab("c"), .tab("a"), .tab("b")] :
+                      [.header("G"), .tab("c"), .tab("b"), .tab("a")]
+    precondition(result == expected)
+}
+// Removing the closed row before capturing anchors preserves pre-arrange order.
+var closing: [HubRow] = [.tab("x"), .tab("m"), .tab("y")]
+closing.removeAll { $0 == .tab("x") }
+precondition(hubLayout(order: ["m", "y"], arrangement: nil, movedByUser: ["m"], fixed: hubAnchors(rows: closing))
+    == [.tab("m"), .tab("y")])
+let beforeArrange = HubArrangement(json: ["pinned": ["m"]])!
+precondition(hubLayout(order: ["m", "y"], arrangement: beforeArrange, movedByUser: ["m"], fixed: hubAnchors(rows: closing))
+    == [.tab("m"), .tab("y")])
+// Multiple moved tabs retain their independent offsets in a section.
+precondition(hubLayout(order: ["a", "b", "c"], arrangement: reversed, movedByUser: ["a", "b"],
+    fixed: ["a": HubAnchor(section: "G", offset: 0), "b": HubAnchor(section: "G", offset: 2)])
+    == [.header("G"), .tab("a"), .tab("c"), .tab("b")])
+// A stored drop anchor remains usable after temporary section shrinkage.
+let farAnchor = ["b": HubAnchor(section: "Later", offset: 2)]
+precondition(hubLayout(order: ["b"], arrangement: empty, movedByUser: ["b"], fixed: farAnchor)
+    == [.header("Later"), .tab("b")])
+let grown = HubArrangement(json: ["groups": [["label": "Later", "ids": ["a", "c", "d"]]]])!
+precondition(hubLayout(order: ["b", "a", "c", "d"], arrangement: grown, movedByUser: ["b"], fixed: farAnchor)
+    == [.header("Later"), .tab("a"), .tab("c"), .tab("b"), .tab("d")])
+// Close removes all membership occurrences and its note; reopening cannot inherit them.
+var cleanup = HubArrangement(json: ["pinned": ["a", "a"], "notes": ["a": "old", "b": "keep"],
+    "groups": [["label": "G", "ids": ["a", "b", "a"]]]])!
+cleanup.remove("a")
+precondition(cleanup.pinned.isEmpty && cleanup.notes == ["b": "keep"] && cleanup.groups[0].ids == ["b"])
+precondition(hubLayout(order: ["b", "a"], arrangement: cleanup, movedByUser: [], fixed: [:])
+    == [.header("G"), .tab("b"), .tab("a")])
+// Nil-section anchors win over controller group claims and stay above every header.
+precondition(hubAnchors(rows: [.tab("p"), .header("G"), .tab("a")])["p"] == HubAnchor(section: nil, offset: 0))
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: "Missing") == 1)
 precondition(hubInsertIndex(rows: [], inbox: "G") == 0)
 precondition(hubInsertIndex(rows: [.header("G")], inbox: "G") == 1)

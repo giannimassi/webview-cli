@@ -340,7 +340,9 @@ Optional open fields:
 - `slot` (string): key becomes session + NUL + `slot:` + slot. Reopening replaces
   URL and title, retaining id and cancelling any prior waiter. Position stays unchanged
   before the first arrange or without an inbox; a waiting reopen otherwise joins
-  the inbox top. Reopening clears the user-drag flag.
+  the inbox top unless the human dragged it. A user-moved reopen stays where the
+  human put it, with no inbox move. The flag clears after placement, so the next
+  arrange may move it.
 - `display` (boolean, default false): reply with `shown` after the first page load;
   the tab has no waiting client. Load failure still returns `error`.
 - `group` (string): stored for a new tab and returned in `list`; ignored on reopen.
@@ -476,14 +478,20 @@ retain it. An empty inbox materializes at its declared group position on arrival
 If the inbox label has no declared group, the hub adds it after the declared groups.
 Before the first arrange, new tabs append and reopens stay in place. Without an
 inbox, new tabs append unless they request an existing group, and reopens stay put.
-Display tabs do not receive inbox placement.
+Display tabs do not receive inbox placement. A reopen of a user-moved tab stays
+where the human put it, with no inbox move. Its movedByUser flag is cleared after
+placement, so the next arrange may move it.
 
 Drag a tab to reorder it. Local drags use pasteboard type `public.text` carrying
 the tab id. Headers cannot be dragged or selected. A drop assigns the group of the
 header above the drop row, or null before any header, and sets `movedByUser:true`.
-It also removes the tab from the pin list. Later arrangements and inbox placement
-preserve user-moved positions and groups. Reopening clears the flag and allows
-inbox placement again. Command-1 through Command-9 and Ctrl-Tab (Shift to reverse)
+A drop above the first header keeps or sets pin membership (pinned:true);
+a drop into a named section removes pin membership. The position is anchored to
+that section and the tab's offset among its tabs, clamped to the section's current
+tab count. A section with any tabs, including moved tabs, shows its header.
+Later arrangements and inbox arrivals preserve these anchors. A user-moved reopen
+stays where the human put it, with no inbox move; movedByUser clears after
+placement, so the next arrange may move it. Command-1 through Command-9 and Ctrl-Tab (Shift to reverse)
 select tabs in sidebar order, skipping headers.
 
 Desktop validation: `make hub-control-smoke` starts an isolated hub and cleans up
