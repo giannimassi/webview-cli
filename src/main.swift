@@ -3566,14 +3566,14 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
         else { tab = HubTab(hub: self, key: key, session: session, url: url, title: ""); tabs.append(tab) }
         tab.reopen(request, peer: peer, url: url)
-        if fresh || selected == nil || NSApp.isActive {
-            // A new window comes to the front; an active window switches to the tab without stealing focus.
+        if fresh || selected == nil || selected === tab {
+            // A new window comes to the front; reopening the tab already shown reloads it in place.
             revealTab(tab, activate: fresh)
         } else {
-            // In the background: leave focus and the selected tab alone. The tab shows as unread,
-            // and the Dock icon bounces once.
+            // Leave focus and the selected tab alone, even when the window is in front: the reader
+            // keeps their place. The new tab shows as unread; in the background the Dock icon bounces once.
             refresh()
-            NSApp.requestUserAttention(.informationalRequest)
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
         if !fresh { NSSound(named: "Tink")?.play() }
     }
