@@ -3769,9 +3769,11 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             guard live else { writeStderr("[ignored] \(key) event on non-live tab"); return }
             guard let peer = peer else { writeStderr("[ignored] \(key) event on detached live tab"); return }
             guard JSONSerialization.isValidJSONObject([message.body]),
-                  let bytes = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
-                  bytes.count <= 1024 * 1024 else {
-                writeStderr("[ignored] \(key) live event exceeds 1 MiB or is invalid JSON"); return
+                  let bytes = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]) else {
+                writeStderr("[ignored] \(key) live event is invalid JSON"); return
+            }
+            guard bytes.count <= 1024 * 1024 else {
+                writeStderr("[ignored] \(key) live event exceeds 1 MiB"); return
             }
             peer.send(["type": "event", "data": message.body])
         case "ready": writeStderr("[ready] \(key)")

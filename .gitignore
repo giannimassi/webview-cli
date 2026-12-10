@@ -8,3 +8,4 @@
 *.tar.gz
 media/.DS_Store
 node_modules/
+__pycache__/

@@ -66,11 +66,16 @@ def main():
             assert time.monotonic() < deadline, "condition timed out"
             time.sleep(0.1)
 
+    class SkipCase(Exception):
+        pass
+
     def case(name, check):
         nonlocal failures
         try:
             check()
             print(f"PASS: {name}", flush=True)
+        except SkipCase as exc:
+            print(f"SKIP: {name}: {exc}", flush=True)
         except Exception as exc:
             failures += 1
             print(f"FAIL: {name}: {exc}", flush=True)
@@ -199,7 +204,7 @@ window.addEventListener('load',()=>{
             tail, _ = proc.communicate(timeout=8)
             equal([json.loads(line) for line in tail.splitlines()], [{"status": "cancelled"}])
             equal(proc.returncode, 1)
-            until(lambda: "live event exceeds 1 MiB or is invalid JSON" in (root / "process.log").read_text())
+            until(lambda: "live event is invalid JSON" in (root / "process.log").read_text())
 
             invalid_page = root / "invalid-complete.html"
             invalid_page.write_text("<!doctype html><script>window.webkit.messageHandlers.complete.postMessage({at:new Date()})</script>")
@@ -584,6 +589,11 @@ setTimeout(() => {
                                         capture_output=True, text=True, timeout=5)
                 equal(result.returncode, 0)
                 return int(result.stdout.strip())
+            if appkit("Number(ObjC.unwrap($.NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier) === 'com.apple.loginwindow');"):
+                close_and_assert_shutdown([selected["id"], replacement["id"]])
+                for waiter in waiters:
+                    equal(read_reply(waiter), {"type": "result", "status": "cancelled"})
+                raise SkipCase("screen locked")
             finder_pid = appkit("var finder = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.finder').firstObject; "
                                 "finder.activateWithOptions(3); finder.processIdentifier;")
             def frontmost():
