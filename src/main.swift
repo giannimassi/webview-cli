@@ -3275,16 +3275,21 @@ func runHubClient(_ config: Config) -> Never {
     } catch { fail(error.localizedDescription) }
 }
 
+let webviewCLIVersion = "0.6.0"
+
 final class HubPeer {
     let fd: Int32
     var finished = false // main queue only; read/write workers never inspect this
     init(_ fd: Int32) { self.fd = fd }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
-        guard !finished else { return }
-        finished = true
         var result: [String: Any] = ["type": "result", "status": status]
         result["data"] = data
         result["message"] = message
+        reply(result)
+    }
+    func reply(_ object: [String: Any]) {
+        guard !finished else { return }
+        finished = true
         // Bound slow/non-reading clients without blocking AppKit. The reader owns close().
         let writeFD = dup(fd)
         guard writeFD >= 0 else { shutdown(fd, SHUT_RDWR); return }
@@ -3292,7 +3297,7 @@ final class HubPeer {
         DispatchQueue.global().async {
             var limit = timeval(tv_sec: 2, tv_usec: 0)
             setsockopt(writeFD, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
-            _ = hubWrite(writeFD, result)
+            _ = hubWrite(writeFD, object)
             shutdown(writeFD, SHUT_RDWR)
             close(writeFD)
         }
@@ -3377,6 +3382,10 @@ func hubSeen(selected: Bool, windowKey: Bool, windowVisible: Bool, miniaturized:
 
 // MARK: - Shared window tabs
 
+enum HubTabStatus: String {
+    case waiting, completed, timeout, detached, shown, error
+}
+
 final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     weak var hub: HubCoordinator?
     let key: String
@@ -3384,7 +3393,18 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var url: URL
     var title: String
     var state = ""
-    var unread = true
+    var slot: String?
+    var group: String?
+    var display = false
+    var live = false
+    var note: String?
+    var movedByUser = false
+    var seen = false
+    let openedAt = Date()
+    var updatedAt = Date()
+    var status: HubTabStatus = .waiting {
+        didSet { updatedAt = Date() }
+    }
     var peer: HubPeer?
     var timer: Timer?
     var webView: WKWebView!
@@ -3409,14 +3429,15 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         webView.navigationDelegate = self
         titleObservation = webView.observe(\.title, options: [.new]) { [weak self] view, _ in
             guard let self = self, let title = view.title, !title.isEmpty else { return }
-            self.title = title; self.hub?.refresh()
+            self.title = title; self.updatedAt = Date(); self.hub?.refresh()
         }
     }
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
         finish("cancelled")
         self.peer = peer; self.url = url
         title = request["title"] as? String ?? "webview-cli"
-        state = ""; banner = ""; unread = true
+        state = ""; banner = ""; seen = false; movedByUser = false
+        status = .waiting
         acceptingMessages = false; allowInitialNavigation = true
         webView.stopLoading()
         // Recreate the document even on same-URL reopen, bypassing cached edited files.
@@ -3433,6 +3454,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
         timer?.invalidate(); timer = nil
+        if peer != nil, let next = HubTabStatus(rawValue: status) { self.status = next }
         peer?.finish(status, data: data, message: message); peer = nil
     }
     func dispose() {
@@ -3494,7 +3516,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func loadFailed(_ navigation: WKNavigation?, _ error: Error) {
         guard navigation === self.navigation, (error as NSError).code != NSURLErrorCancelled else { return }
         finish("error", message: "Failed to load: \(error.localizedDescription)")
-        state = "error"; hub?.refresh()
+        state = "error"; status = .error; hub?.refresh()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { loadFailed(navigation, error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(navigation, error) }
@@ -3617,7 +3639,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                 var limit = timeval(tv_sec: 5, tv_usec: 0)
                 setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
                 let request = hubReadLine(fd)
-                DispatchQueue.main.async { self?.openTab(request, peer: peer) }
+                DispatchQueue.main.async { self?.handle(request, peer: peer) }
                 limit.tv_sec = 0
                 setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
                 var byte: UInt8 = 0
@@ -3632,8 +3654,33 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             }
         }
     }
+    func handle(_ request: [String: Any]?, peer: HubPeer) {
+        guard !stopping, let request = request else {
+            peer.finish("error", message: "Invalid open request"); return
+        }
+        // Pre-type clients are valid only if the complete legacy open validation succeeds.
+        if request["type"] == nil { openTab(request, peer: peer); return }
+        switch request["type"] as? String {
+        case "open": openTab(request, peer: peer)
+        case "version":
+            peer.reply(["type": "version", "version": webviewCLIVersion,
+                        "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]])
+        case "list":
+            let date = ISO8601DateFormatter()
+            date.timeZone = TimeZone(secondsFromGMT: 0)
+            let items: [[String: Any]] = tabs.map { tab in
+                ["id": hubTabID(tab.key), "session": tab.session, "slot": tab.slot as Any? ?? NSNull(),
+                 "url": tab.url.absoluteString, "title": tab.title, "group": tab.group as Any? ?? NSNull(),
+                 "pinned": false, "state": tab.status.rawValue, "seen": tab.seen, "display": tab.display,
+                 "movedByUser": tab.movedByUser, "openedAt": date.string(from: tab.openedAt),
+                 "updatedAt": date.string(from: tab.updatedAt)]
+            }
+            peer.reply(["type": "tabs", "selected": selected.map { hubTabID($0.key) } as Any? ?? NSNull(), "tabs": items])
+        default: peer.finish("error", message: "Invalid open request")
+        }
+    }
     func openTab(_ request: [String: Any]?, peer: HubPeer) {
-        guard !stopping, let request = request, request["type"] as? String == "open",
+        guard !stopping, let request = request,
               let session = request["session"] as? String, let value = request["url"] as? String,
               let url = hubURL(value), let key = request["key"] as? String,
               key == hubKey(session: session, url: url), request["title"] is String,
@@ -3664,22 +3711,33 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         close(peer.fd)
         for tab in tabs where tab.peer === peer {
             tab.peer = nil; tab.timer?.invalidate(); tab.timer = nil
-            tab.state = "⌁ detached"
+            tab.state = "⌁ detached"; tab.status = .detached
             tab.showBanner("This session is no longer listening: choices here will not be sent.")
         }
         refresh()
     }
     func revealTab(_ tab: HubTab, activate: Bool = true) {
         selected?.webView.removeFromSuperview()
-        selected = tab; tab.unread = false
+        selected = tab
         tab.webView.frame = content.bounds
         tab.webView.autoresizingMask = [.width, .height]
         content.addSubview(tab.webView)
+        if activate {
+            window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        markSelectedSeen()
         refresh()
-        guard activate else { return }
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
+    func markSelectedSeen() {
+        guard let tab = selected, let window = window,
+              hubSeen(selected: true, windowKey: window.isKeyWindow,
+                      windowVisible: window.isVisible && !NSApp.isHidden, miniaturized: window.isMiniaturized),
+              !tab.seen else { return }
+        tab.seen = true; tab.updatedAt = Date()
+    }
+    func windowDidBecomeKey(_ notification: Notification) { markSelectedSeen(); refresh() }
+    func windowDidDeminiaturize(_ notification: Notification) { markSelectedSeen(); refresh() }
     func refresh() {
         table.reloadData()
         if let selected = selected, let index = tabs.firstIndex(where: { $0 === selected }) {
@@ -3690,7 +3748,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let tab = tabs[row], view = HubRowView()
         view.sessionLabel.stringValue = tab.session
-        let marker = tab.state.isEmpty ? (tab.unread ? "● " : "") : tab.state + " · "
+        let marker = tab.state.isEmpty ? (!tab.seen ? "● " : "") : tab.state + " · "
         view.titleLabel.stringValue = marker + tab.title
         view.titleLabel.textColor = tab.state == "⌁ detached" ? .tertiaryLabelColor : .labelColor
         view.sessionLabel.textColor = tab.state == "⌁ detached" ? .tertiaryLabelColor : .secondaryLabelColor

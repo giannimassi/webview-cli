@@ -367,3 +367,48 @@ the webview. Other http(s) link clicks open externally. Other navigation is bloc
 Tab close cancels its waiting client. Last-tab close, window close, ⌘Q, SIGTERM,
 SIGINT or SIGHUP cancel remaining clients, finish bounded socket writes, unlink the
 socket and exit. Escape is ignored. The lock and log files remain for reuse.
+
+### Control requests: version and list
+
+A control connection sends one newline-terminated JSON object, receives one reply,
+then closes. Unknown fields are ignored. Unknown or invalid `type` values, a
+missing `type` without valid legacy open fields, and invalid open frames receive
+`{"type":"result","status":"error","message":"Invalid open request"}`.
+Valid legacy open frames without `type` are still accepted.
+
+```json
+{"type":"version"}
+{"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update"]}
+```
+
+This is the 0.6.0 version handshake; the feature list is fixed by that protocol.
+The control implementation currently handles `version` and `list`; the remaining
+0.6.0 operations are being added separately. Older hubs return the invalid-open
+error to a version request and must be restarted after upgrading. No new CLI
+subcommands are added in this implementation step; controllers use the socket.
+
+```json
+{"type":"list"}
+{"type":"tabs","selected":"0123456789abcdef","tabs":[{"id":"0123456789abcdef","session":"review","slot":null,"url":"file:///tmp/review.html#summary","title":"Review","group":null,"pinned":false,"state":"waiting","seen":false,"display":false,"movedByUser":false,"openedAt":"2026-12-10T12:05:00Z","updatedAt":"2026-12-10T12:05:00Z"}]}
+```
+
+Tab ids are the first 16 lowercase hex characters of SHA-256 over the validated
+hub key (UTF-8 session, NUL, URL without fragment). Tabs are returned in sidebar
+order; `selected` is the selected id, or null when no tab is selected. An empty
+hub replies `{"type":"tabs","selected":null,"tabs":[]}`. `slot` and `group` are
+currently null; `pinned`, `display`, and `movedByUser` are currently false.
+
+`state` uses `waiting`, `completed`, `timeout`, `detached`, `shown`, or `error`.
+`shown` is reserved for display-only tabs. `openedAt` records tab creation;
+`updatedAt` records the latest open, title, state, or seen change. Both timestamps
+are ISO-8601 UTC strings. Reopening retains the id, position and `openedAt`.
+
+`seen` records whether, since its last open, the tab has been selected while the
+window was key and visible, with neither the app hidden nor the window minimized.
+Selection alone does not mark a background tab seen. Window focus and restoration
+also check the selected tab. Reopening resets `seen` to false before checking
+whether it is currently visible to the user. The waiting tab's dot shows while
+`seen` is false.
+
+Desktop validation: `make hub-control-smoke` starts an isolated hub and cleans up
+only its own child process. It is intentionally excluded from `make test`.

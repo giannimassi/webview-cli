@@ -1,9 +1,9 @@
 BINARY = webview-cli
 SRC = src/main.swift
 FRAMEWORKS = -framework WebKit -framework AppKit
-SWIFTFLAGS = -O -target arm64-apple-macos12.0
+SWIFTFLAGS = -Osize -target arm64-apple-macos12.0
 
-.PHONY: build clean install test
+.PHONY: build clean install test hub-control-smoke
 
 build: $(BINARY)
 
@@ -45,3 +45,7 @@ test: $(BINARY)
 	@strings $(BINARY) | grep -q "__editorBoot" && echo "PASS: editor JS embedded in binary" || (echo "FAIL: editor JS not embedded" && exit 1)
 	@bash scripts/editor-smoke.sh ./$(BINARY) || (echo "FAIL: editor smoke (see above)" && exit 1)
 	@echo "All smoke tests pass"
+
+# Desktop only; deliberately excluded from test.
+hub-control-smoke: $(BINARY)
+	python3 scripts/hub-control-smoke.py ./$(BINARY)
