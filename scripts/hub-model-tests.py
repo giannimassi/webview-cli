@@ -7,6 +7,17 @@ import tempfile
 source = Path('src/main.swift').read_text()
 model = source.partition('// MARK: - Shared window model')[2].partition('// MARK: - Shared window tabs')[0]
 harness = r'''
+// Mirror the coordinator: drop edits rows/membership, then synchronize visible order.
+func dropAndSync(_ id: String, at row: Int, rows: inout [HubRow], arrangement: inout HubArrangement?) -> HubAnchor? {
+    guard let anchor = hubDrop(id, at: row, rows: &rows, arrangement: &arrangement) else { return nil }
+    if let current = arrangement { arrangement = hubSyncMembership(rows: rows, arrangement: current) }
+    return anchor
+}
+func layoutAndSync(order: [String], arrangement: inout HubArrangement?, moved: Set<String>, fixed: [String: HubAnchor]) -> [HubRow] {
+    let rows = hubLayout(order: order, arrangement: arrangement, movedByUser: moved, fixed: fixed)
+    if let current = arrangement { arrangement = hubSyncMembership(rows: rows, arrangement: current) }
+    return rows
+}
 precondition(hubKey(session: "s", slot: "main") == "s\0slot:main")
 precondition(hubTabID("s\0slot:main").count == 16 && hubTabID("a") != hubTabID("b"))
 precondition(hubTabID("x") == hubTabID("x"))
@@ -162,7 +173,7 @@ precondition(hubLayout(order: ["b", "a"], arrangement: cleanup, movedByUser: [],
 // Round 2: pre-arrange drop -> reopen clears flag/anchor -> close x -> layout.
 var noArrangement: HubArrangement? = nil
 var preArrangeRows: [HubRow] = [.tab("x"), .tab("y"), .tab("z")]
-precondition(hubDrop("z", at: 1, rows: &preArrangeRows, arrangement: &noArrangement)
+precondition(dropAndSync("z", at: 1, rows: &preArrangeRows, arrangement: &noArrangement)
     == HubAnchor(section: nil, offset: 1))
 precondition(noArrangement == nil && preArrangeRows == [.tab("x"), .tab("z"), .tab("y")])
 precondition(hubLayout(order: ["x", "z", "y"], arrangement: noArrangement, movedByUser: [], fixed: [:]) == preArrangeRows)
@@ -175,7 +186,7 @@ for named in [false, true] {
         : ["pinned": ["a", "b", "c"]])!
     let prefix: [HubRow] = named ? [.header("G")] : []
     var dropRows = prefix + [.tab("a"), .tab("b"), .tab("c")]
-    let dropAnchor = hubDrop("c", at: prefix.count + 1, rows: &dropRows, arrangement: &arranged)!
+    let dropAnchor = dropAndSync("c", at: prefix.count + 1, rows: &dropRows, arrangement: &arranged)!
     precondition(dropAnchor == HubAnchor(section: named ? "G" : nil, offset: 1))
     precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["a", "c", "b"])
     precondition(hubLayout(order: ["a", "c", "b"], arrangement: arranged, movedByUser: ["c"], fixed: ["c": dropAnchor]) == dropRows)
@@ -186,27 +197,94 @@ for named in [false, true] {
     precondition(hubLayout(order: ["c", "b"], arrangement: arranged, movedByUser: [], fixed: [:])
         == prefix + [.tab("c"), .tab("b")])
     // Downward drop to the section end, then to its start.
-    precondition(hubDrop("c", at: dropRows.count, rows: &dropRows, arrangement: &arranged) != nil)
+    precondition(dropAndSync("c", at: dropRows.count, rows: &dropRows, arrangement: &arranged) != nil)
     precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["b", "c"])
-    precondition(hubDrop("c", at: prefix.count, rows: &dropRows, arrangement: &arranged) != nil)
+    precondition(dropAndSync("c", at: prefix.count, rows: &dropRows, arrangement: &arranged) != nil)
     precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["c", "b"])
 }
-// Cross-section drop removes previous membership and counts members, not trailing rows.
+// Cross-section sync orders members while excluding unclaimed trailing rows.
 var cross: HubArrangement? = HubArrangement(json: ["pinned": ["c"], "notes": ["c": "keep"],
     "groups": [["label": "G", "ids": ["a", "b"]]]])!
 var crossRows: [HubRow] = [.tab("c"), .header("G"), .tab("a"), .tab("b"), .tab("unclaimed")]
-precondition(hubDrop("c", at: crossRows.count, rows: &crossRows, arrangement: &cross)
+precondition(dropAndSync("c", at: crossRows.count, rows: &crossRows, arrangement: &cross)
     == HubAnchor(section: "G", offset: 3))
 precondition(cross!.pinned.isEmpty && cross!.groups[0].ids == ["a", "b", "c"] && cross!.notes["c"] == "keep")
 precondition(hubLayout(order: ["a", "b", "unclaimed", "c"], arrangement: cross, movedByUser: [], fixed: [:])
     == [.header("G"), .tab("a"), .tab("b"), .tab("c"), .tab("unclaimed")])
-precondition(hubDrop("c", at: 0, rows: &crossRows, arrangement: &cross) == HubAnchor(section: nil, offset: 0))
+precondition(dropAndSync("c", at: 0, rows: &crossRows, arrangement: &cross) == HubAnchor(section: nil, offset: 0))
 precondition(cross!.pinned == ["c"] && cross!.groups[0].ids == ["a", "b"])
 let unchangedRows = crossRows
-precondition(hubDrop("missing", at: 0, rows: &crossRows, arrangement: &cross) == nil)
-precondition(hubDrop("c", at: -1, rows: &crossRows, arrangement: &cross) == nil)
-precondition(hubDrop("c", at: crossRows.count + 1, rows: &crossRows, arrangement: &cross) == nil)
+precondition(dropAndSync("missing", at: 0, rows: &crossRows, arrangement: &cross) == nil)
+precondition(dropAndSync("c", at: -1, rows: &crossRows, arrangement: &cross) == nil)
+precondition(dropAndSync("c", at: crossRows.count + 1, rows: &crossRows, arrangement: &cross) == nil)
 precondition(crossRows == unchangedRows && cross!.pinned == ["c"])
+// Round 3 pinned repro: pre-arrange z drop, arrange appends reserved z, then y drop.
+var pinnedRepro: HubArrangement? = nil
+var pinnedRows: [HubRow] = [.tab("x"), .tab("y"), .tab("z")]
+let zAnchor = dropAndSync("z", at: 0, rows: &pinnedRows, arrangement: &pinnedRepro)!
+precondition(pinnedRepro == nil && pinnedRows == [.tab("z"), .tab("x"), .tab("y")])
+pinnedRepro = HubArrangement(json: ["pinned": ["x", "y", "z"]])!
+// Match arrange's preservation of a moved tab's membership at its anchor section.
+pinnedRepro!.place("z", in: nil)
+pinnedRepro!.pinned.append("z")
+pinnedRows = layoutAndSync(order: ["z", "x", "y"], arrangement: &pinnedRepro,
+                           moved: ["z"], fixed: ["z": zAnchor])
+precondition(pinnedRows == [.tab("z"), .tab("x"), .tab("y")])
+precondition(pinnedRepro!.pinned == ["z", "x", "y"])
+// Deferred repro: z's reopen clears its own reservation without moving it to the end.
+precondition(hubLayout(order: ["z", "x", "y"], arrangement: pinnedRepro, movedByUser: [], fixed: [:])
+    == [.tab("z"), .tab("x"), .tab("y")])
+let yAnchor = dropAndSync("y", at: 1, rows: &pinnedRows, arrangement: &pinnedRepro)!
+precondition(pinnedRows == [.tab("z"), .tab("y"), .tab("x")])
+precondition(pinnedRepro!.pinned == ["z", "y", "x"])
+pinnedRows = layoutAndSync(order: ["z", "y", "x"], arrangement: &pinnedRepro,
+    moved: ["z", "y"], fixed: ["z": zAnchor, "y": yAnchor])
+// y reopens while z remains reserved.
+precondition(hubLayout(order: ["z", "y", "x"], arrangement: pinnedRepro,
+    movedByUser: ["z"], fixed: ["z": zAnchor]) == [.tab("z"), .tab("y"), .tab("x")])
+// Group repro: reserved r appears at the start despite being last in stored ids.
+var groupRepro: HubArrangement? = HubArrangement(json: ["groups": [["label": "G", "ids": ["a", "b", "r"]]]])!
+let rAnchor = HubAnchor(section: "G", offset: 0)
+var groupRows = layoutAndSync(order: ["a", "b", "r", "c"], arrangement: &groupRepro,
+    moved: ["r"], fixed: ["r": rAnchor])
+precondition(groupRows == [.header("G"), .tab("r"), .tab("a"), .tab("b"), .tab("c")])
+precondition(groupRepro!.groups[0].ids == ["r", "a", "b"])
+let cAnchor = dropAndSync("c", at: 3, rows: &groupRows, arrangement: &groupRepro)!
+precondition(groupRows == [.header("G"), .tab("r"), .tab("a"), .tab("c"), .tab("b")])
+precondition(groupRepro!.groups[0].ids == ["r", "a", "c", "b"])
+groupRows = layoutAndSync(order: ["r", "a", "c", "b"], arrangement: &groupRepro,
+    moved: ["r", "c"], fixed: ["r": rAnchor, "c": cAnchor])
+precondition(hubLayout(order: ["r", "a", "c", "b"], arrangement: groupRepro,
+    movedByUser: ["r"], fixed: ["r": rAnchor])
+    == [.header("G"), .tab("r"), .tab("a"), .tab("c"), .tab("b")])
+// Sync only members; preserve hidden claims, notes, inbox, and empty groups.
+let syncInput = HubArrangement(json: ["pinned": ["hidden", "p", "p"], "inbox": "Empty",
+    "notes": ["p": "keep"], "groups": [["label": "G", "ids": ["b", "p", "a", "b"]],
+                                       ["label": "Empty", "ids": []]]])!
+let syncRows: [HubRow] = [.tab("p"), .tab("unclaimed"), .header("G"), .tab("a"), .tab("b"), .tab("trailing")]
+let synced = hubSyncMembership(rows: syncRows, arrangement: syncInput)
+precondition(synced.pinned == ["p", "hidden"] && synced.groups[0].ids == ["a", "b", "p"])
+precondition(synced.groups[1].ids.isEmpty && synced.inbox == "Empty" && synced.notes == ["p": "keep"])
+let twice = hubSyncMembership(rows: syncRows, arrangement: synced)
+precondition(twice.pinned == synced.pinned && twice.groups[0].ids == synced.groups[0].ids)
+// Both section types, every pair of reserved offsets, and each reopen subset.
+for named in [false, true] {
+    for first in 0...2 {
+        for second in 0...2 where first != second {
+            var matrix: HubArrangement? = HubArrangement(json: named
+                ? ["groups": [["label": "G", "ids": ["a", "b", "c"]]]]
+                : ["pinned": ["a", "b", "c"]])!
+            let fixed = ["a": HubAnchor(section: named ? "G" : nil, offset: first),
+                         "b": HubAnchor(section: named ? "G" : nil, offset: second)]
+            let visible = layoutAndSync(order: ["a", "b", "c"], arrangement: &matrix, moved: ["a", "b"], fixed: fixed)
+            let currentAnchors = hubAnchors(rows: visible)
+            for remaining: Set<String> in [[], ["a"], ["b"], ["a", "b"]] {
+                precondition(hubLayout(order: ["a", "b", "c"], arrangement: matrix,
+                    movedByUser: remaining, fixed: currentAnchors) == visible)
+            }
+        }
+    }
+}
 // Nil-section anchors win over controller group claims and stay above every header.
 precondition(hubAnchors(rows: [.tab("p"), .header("G"), .tab("a")])["p"] == HubAnchor(section: nil, offset: 0))
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: "Missing") == 1)

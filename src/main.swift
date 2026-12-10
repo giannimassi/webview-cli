@@ -3404,7 +3404,31 @@ func hubAnchors(rows: [HubRow]) -> [String: HubAnchor] {
     return anchors
 }
 
-// Apply the visible drop and persist its membership order only after an arrange.
+// Persist each section's visible member order, retaining members hidden by other claims.
+func hubSyncMembership(rows: [HubRow], arrangement: HubArrangement) -> HubArrangement {
+    var next = arrangement
+    var visible: [String?: [String]] = [:]
+    var section: String?
+    for row in rows {
+        switch row {
+        case .header(let label): section = label
+        case .tab(let id): visible[section, default: []].append(id)
+        }
+    }
+    func ordered(_ ids: [String], in section: String?) -> [String] {
+        let members = Set(ids)
+        var seen = Set<String>()
+        return ((visible[section] ?? []).filter { members.contains($0) } + ids)
+            .filter { seen.insert($0).inserted }
+    }
+    next.pinned = ordered(next.pinned, in: nil)
+    for index in next.groups.indices {
+        next.groups[index].ids = ordered(next.groups[index].ids, in: next.groups[index].label)
+    }
+    return next
+}
+
+// Apply the visible drop; the coordinator syncs membership from the resulting rows.
 func hubDrop(_ id: String, at row: Int, rows: inout [HubRow], arrangement: inout HubArrangement?) -> HubAnchor? {
     guard let old = rows.firstIndex(of: .tab(id)), (0...rows.count).contains(row) else { return nil }
     rows.remove(at: old)
@@ -3413,23 +3437,7 @@ func hubDrop(_ id: String, at row: Int, rows: inout [HubRow], arrangement: inout
     let anchor = hubAnchors(rows: rows)[id]!
     if var next = arrangement {
         next.place(id, in: anchor.section)
-        // Count only target-section members before the drop, excluding unclaimed rows.
-        func insert(_ ids: inout [String]) {
-            ids.removeAll { $0 == id }
-            let members = Set(ids)
-            var offset = 0
-            for entry in rows.prefix(index) {
-                switch entry {
-                case .header: offset = 0
-                case .tab(let other): if members.contains(other) { offset += 1 }
-                }
-            }
-            ids.insert(id, at: min(offset, ids.count))
-        }
-        if let label = anchor.section {
-            let group = next.groups.firstIndex { $0.label == label }!
-            insert(&next.groups[group].ids)
-        } else { insert(&next.pinned) }
+        if anchor.section == nil { next.pinned.append(id) }
         arrangement = next
     }
     return anchor
@@ -3851,6 +3859,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         for tab in tabs where tab.movedByUser { tab.anchor = anchors[hubTabID(tab.key)] }
     }
     func syncTabsFromRows() {
+        if let current = arrangement { arrangement = hubSyncMembership(rows: rows, arrangement: current) }
         let byID = Dictionary(uniqueKeysWithValues: tabs.map { (hubTabID($0.key), $0) })
         tabs = rows.compactMap { row in
             if case .tab(let id) = row { return byID[id] }
@@ -3892,6 +3901,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             // Before arrange (or without inbox/group), preserve append-only behaviour.
             rows.append(.tab(id))
         }
+        syncTabsFromRows()
         tab.movedByUser = false; tab.anchor = nil
         if fresh || selected == nil || selected === tab {
             // A new window comes to the front; reopening the tab already shown reloads it in place.
