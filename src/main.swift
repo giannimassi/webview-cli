@@ -7,6 +7,9 @@ import CryptoKit
 
 struct Config {
     var tab = false
+    var slot: String?
+    var display = false
+    var group: String?
     var hub = false
     var explicitURL = false
     var sessionGiven = false
@@ -40,6 +43,14 @@ func parseArgs() -> Config? {
     while i < args.count {
         switch args[i] {
         case "--tab": config.tab = true
+        case "--display": config.display = true
+        case "--slot", "--group":
+            let flag = args[i]
+            i += 1
+            guard i < args.count, !args[i].hasPrefix("--") else {
+                emitResult(status: "error", message: "\(flag) requires a value"); exit(3)
+            }
+            if flag == "--slot" { config.slot = args[i] } else { config.group = args[i] }
         case "--hub": config.hub = true
         case "--session":
             i += 1; guard i < args.count else { return nil }
@@ -114,6 +125,9 @@ func parseArgs() -> Config? {
         emitResult(status: "error", message: "--tab requires --url")
         exit(3)
     }
+    for (flag, present) in [("--slot", config.slot != nil), ("--display", config.display), ("--group", config.group != nil)] where present && !config.tab {
+        emitResult(status: "error", message: "\(flag) requires --tab"); exit(3)
+    }
     if config.hub { return config }
     if config.snapshot != nil && (config.tab || config.url.isEmpty || config.a2ui || config.markdownMode || config.folderMode || config.editorMode) {
         emitResult(status: "error", message: "--snapshot requires --url and no other mode")
@@ -165,6 +179,9 @@ func printUsage() {
     Options:
       --tab              Open --url in the shared tabbed window
       --session <name>   Tab session label (default: current directory basename)
+      --slot <name>      Stable tab within the session; requires --tab
+      --display          Return {"status":"shown"} after load; requires --tab
+      --group <label>    Group for a new tab; requires --tab
       --title <title>    Window title (default: "webview-cli")
       --width <px>       Window width (default: 1024)
       --height <px>      Window height (default: 768)
@@ -180,7 +197,7 @@ func printUsage() {
       {"type":"load","resources":{"path.html":"<base64>","app.js":"<base64>"}}
       {"type":"close"}
 
-    Exit codes: 0=completed, 1=cancelled, 2=timeout, 3=error
+    Exit codes: 0=completed/shown, 1=cancelled, 2=timeout, 3=error
     """
     writeStderr(usage)
 }
@@ -3263,11 +3280,23 @@ func runHubClient(_ config: Config) -> Never {
         }
         guard fd >= 0 else { fail("Hub did not accept connections within 5 seconds; see \(dir)/hub.log") }
         defer { close(fd) }
-        let request: [String: Any] = ["type": "open", "url": url.absoluteString, "title": config.title,
-            "session": config.session, "timeout": max(0, config.timeout), "key": hubKey(session: config.session, url: url),
+        if config.slot != nil || config.display || config.group != nil {
+            var deadline = timeval(tv_sec: 5, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &deadline, socklen_t(MemoryLayout.size(ofValue: deadline)))
+            let valid = hubWrite(fd, ["type": "version"]) && hubReadLine(fd)?["type"] as? String == "version"
+            close(fd); fd = -1
+            guard valid else { fail("the shared window is running an older webview-cli; close the window once and retry") }
+            fd = hubConnect(path)
+            guard fd >= 0 else { fail("Hub disconnected after version check") }
+        }
+        var request: [String: Any] = ["type": "open", "url": url.absoluteString, "title": config.title,
+            "session": config.session, "timeout": max(0, config.timeout), "key": config.slot.map { hubKey(session: config.session, slot: $0) } ?? hubKey(session: config.session, url: url),
             "width": config.hubWidth, "height": config.hubHeight]
+        request["slot"] = config.slot
+        if config.display { request["display"] = true }
+        request["group"] = config.group
         guard hubWrite(fd, request), let result = hubReadLine(fd), result["type"] as? String == "result",
-              let status = result["status"] as? String, let code = ["completed": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
+              let status = result["status"] as? String, let code = ["completed": 0, "shown": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
             fail("Hub disconnected without a valid result")
         }
         emitResult(status: status, data: result["data"], message: result["message"] as? String)
@@ -3406,6 +3435,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         didSet { updatedAt = Date() }
     }
     var peer: HubPeer?
+    var displayOpener: HubPeer?
     var timer: Timer?
     var webView: WKWebView!
     var navigation: WKNavigation?
@@ -3434,7 +3464,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
         finish("cancelled")
-        self.peer = peer; self.url = url
+        display = request["display"] as? Bool ?? false
+        if display { displayOpener = peer } else { self.peer = peer }
+        self.url = url
         title = request["title"] as? String ?? "webview-cli"
         state = ""; banner = ""; seen = false; movedByUser = false
         status = .waiting
@@ -3454,8 +3486,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
         timer?.invalidate(); timer = nil
-        if peer != nil, let next = HubTabStatus(rawValue: status) { self.status = next }
+        if peer != nil || displayOpener != nil, let next = HubTabStatus(rawValue: status) { self.status = next }
         peer?.finish(status, data: data, message: message); peer = nil
+        displayOpener?.finish(status, data: data, message: message); displayOpener = nil
     }
     func dispose() {
         finish("cancelled")
@@ -3482,6 +3515,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let body = message.body as? [String: Any], let str = body["url"] as? String,
                let url = URL(string: str), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
         case "complete":
+            if display { writeStderr("[ignored] \(key) complete on display tab"); return }
             if let body = message.body as? [String: Any], body["__webview_cli_error"] as? Bool == true {
                 writeStderr("[js-error] \(key) \(body["message"] ?? "") at \(body["url"] ?? ""):\(body["line"] ?? 0)")
             } else if peer != nil {
@@ -3511,6 +3545,10 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         if navigation === self.navigation { acceptingMessages = true; allowInitialNavigation = false }
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard navigation === self.navigation else { return }
+        if display && status == .waiting {
+            finish("shown"); status = .shown; state = "shown"; hub?.refresh()
+        }
         if !banner.isEmpty { showBanner(banner) }
     }
     func loadFailed(_ navigation: WKNavigation?, _ error: Error) {
@@ -3683,7 +3721,9 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         guard !stopping, let request = request,
               let session = request["session"] as? String, let value = request["url"] as? String,
               let url = hubURL(value), let key = request["key"] as? String,
-              key == hubKey(session: session, url: url), request["title"] is String,
+              request["slot"] == nil || request["slot"] is String,
+              key == ((request["slot"] as? String).map { hubKey(session: session, slot: $0) } ?? hubKey(session: session, url: url)),
+              request["title"] is String,
               let timeout = request["timeout"] as? Int, timeout >= 0 else {
             peer.finish("error", message: "Invalid open request"); return
         }
@@ -3691,7 +3731,11 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if fresh { createWindow(request) }
         let tab: HubTab
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
-        else { tab = HubTab(hub: self, key: key, session: session, url: url, title: ""); tabs.append(tab) }
+        else {
+            tab = HubTab(hub: self, key: key, session: session, url: url, title: "")
+            tab.slot = request["slot"] as? String; tab.group = request["group"] as? String
+            tabs.append(tab)
+        }
         tab.reopen(request, peer: peer, url: url)
         if fresh || selected == nil || selected === tab {
             // A new window comes to the front; reopening the tab already shown reloads it in place.
@@ -3709,6 +3753,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         peers.removeValue(forKey: peer.fd)
         // A pending writer owns a duplicate, so this close cannot invalidate its send.
         close(peer.fd)
+        for tab in tabs where tab.displayOpener === peer { tab.displayOpener = nil }
         for tab in tabs where tab.peer === peer {
             tab.peer = nil; tab.timer?.invalidate(); tab.timer = nil
             tab.state = "⌁ detached"; tab.status = .detached

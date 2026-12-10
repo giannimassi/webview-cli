@@ -31,6 +31,8 @@ Options:
 
 **Note:** `--markdown`, `--a2ui`, `--editor`, and `--url` are mutually exclusive. Exactly one must be specified.
 
+The shared window also accepts `--slot <name>`, `--display`, and `--group <label>`; each requires `--tab`.
+
 ## Stdin protocol
 
 ### `--a2ui` mode
@@ -250,12 +252,14 @@ A single JSON object on stdout, then the process exits. The object shape is:
 
 ```json
 {"status":"completed","data":<user-submitted data>}
+{"status":"shown"}
 {"status":"cancelled"}
 {"status":"timeout"}
 {"status":"error","message":"<description>"}
 ```
 
 - `completed` — web content called `window.webkit.messageHandlers.complete.postMessage(...)` or user clicked a submit button. `data` is the postMessage payload (any JSON-serializable value).
+- `shown` — a `--display` tab finished its first page load. No `data`; exit 0.
 - `cancelled` — user closed the window (Cmd+W, red button) or pressed Escape. No `data`.
 - `timeout` — elapsed `--timeout` seconds without a result. No `data`.
 - `error` — load failure, invalid URL, or other unrecoverable error. `message` is a short diagnostic.
@@ -278,7 +282,7 @@ In `--a2ui` mode, when the user clicks a `Button`, the payload shape is:
 
 | Code | Meaning |
 |------|---------|
-| 0 | Completed successfully. Data is in stdout JSON. |
+| 0 | Completed successfully (data in stdout JSON), or display tab shown (`{"status":"shown"}`). |
 | 1 | Cancelled. Stdout JSON has `"status":"cancelled"`. |
 | 2 | Timeout. Stdout JSON has `"status":"timeout"`. |
 | 3 | Error. Stdout JSON has `"status":"error"`, stderr has more detail. |
@@ -331,17 +335,32 @@ seconds (0 means none). Optional `width` and `height` set the first window's siz
 later opens ignore them. Frames are capped at 4 MiB. An incomplete initial frame
 has a five-second read deadline.
 
+Optional open fields:
+
+- `slot` (string): key becomes session + NUL + `slot:` + slot. Reopening replaces
+  URL and title in place, retaining id and sidebar position and cancelling any prior waiter.
+- `display` (boolean, default false): reply with `shown` after the first page load;
+  the tab has no waiting client. Load failure still returns `error`.
+- `group` (string): stored for a new tab and returned in `list`; ignored on reopen.
+  Before the first arrangement, it does not change sidebar order. Group placement
+  under an arrangement is part of the later arrange implementation.
+
+`--display` does not require `--slot`; `--group` does not require `--display`.
+All three CLI flags require `--tab`; violations emit error JSON and exit 3 with
+`--slot requires --tab`, `--display requires --tab`, or `--group requires --tab`.
+
 The hub replies once, then closes the connection:
 
 ```json
 {"type":"result","status":"completed","data":{"choice":"approve"}}
+{"type":"result","status":"shown"}
 {"type":"result","status":"cancelled"}
 {"type":"result","status":"timeout"}
 {"type":"result","status":"error","message":"Failed to load: …"}
 ```
 
 The client removes `type`, prints exactly one existing stdout envelope and exits
-0 / 1 / 2 / 3. Missing or malformed replies produce error JSON and exit 3.
+0 (completed or shown) / 1 / 2 / 3. Missing or malformed replies produce error JSON and exit 3.
 Data can be any JSON value, including null. Hub diagnostics never reach client stdout.
 
 The socket is `$TMPDIR/wvcli-<uid>/hub.sock`, falling back to `/tmp/wvcli-<uid>/hub.sock`
@@ -356,7 +375,10 @@ on exec, and socket writes suppress SIGPIPE.
 An open for an existing key cancels the previous waiting client, reloads the URL,
 resets the timeout, and attaches the new client. Completed and timed-out tabs stay
 open. Client EOF makes a waiting tab detached, cancels its timer and injects a
-warning banner; later submissions are ignored and logged. Completion shows
+warning banner; later submissions are ignored and logged. Display opener EOF never
+marks the tab detached or injects that banner, including before load finishes.
+Display `complete()` calls are dropped and logged as
+`[ignored] <key> complete on display tab`. Completion shows
 "Sent to <session>". Each tab sends at most one final result per attachment.
 
 `complete`, `ready`, and `openExternal` are scoped to the tab. JavaScript errors
@@ -381,6 +403,14 @@ Valid legacy open frames without `type` are still accepted.
 {"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update"]}
 ```
 
+A client using any of `--slot`, `--display`, or `--group` first sends the version
+request on a separate connection, then opens a second connection for `open`.
+A non-version reply (including the 0.5.4 invalid-open error), malformed reply, EOF,
+or five-second read timeout emits error JSON, exits 3, and never sends `open`:
+`the shared window is running an older webview-cli; close the window once and retry`.
+A newly started hub supports the same handshake. Clients without these flags
+send the legacy open frame directly, preserving compatibility with older hubs.
+
 This is the 0.6.0 version handshake; the feature list is fixed by that protocol.
 The control implementation currently handles `version` and `list`; the remaining
 0.6.0 operations are being added separately. Older hubs return the invalid-open
@@ -393,13 +423,14 @@ subcommands are added in this implementation step; controllers use the socket.
 ```
 
 Tab ids are the first 16 lowercase hex characters of SHA-256 over the validated
-hub key (UTF-8 session, NUL, URL without fragment). Tabs are returned in sidebar
-order; `selected` is the selected id, or null when no tab is selected. An empty
-hub replies `{"type":"tabs","selected":null,"tabs":[]}`. `slot` and `group` are
-currently null; `pinned`, `display`, and `movedByUser` are currently false.
+hub key (UTF-8 session, NUL, then URL without fragment or `slot:` + slot).
+Tabs are returned in sidebar order; `selected` is the selected id, or null when
+no tab is selected. An empty hub replies `{"type":"tabs","selected":null,"tabs":[]}`.
+`slot` and `group` are strings when set, otherwise null. `display` records the
+open mode; `pinned` and `movedByUser` are currently false.
 
 `state` uses `waiting`, `completed`, `timeout`, `detached`, `shown`, or `error`.
-`shown` is reserved for display-only tabs. `openedAt` records tab creation;
+`shown` means a display-only tab finished its first page load. `openedAt` records tab creation;
 `updatedAt` records the latest open, title, state, or seen change. Both timestamps
 are ISO-8601 UTC strings. Reopening retains the id, position and `openedAt`.
 

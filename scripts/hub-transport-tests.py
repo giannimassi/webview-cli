@@ -13,6 +13,7 @@ source = Path('src/main.swift').read_text()
 config = source[source.index('struct Config {'):source.index('func parseArgs()')]
 helpers = source[source.index('// MARK: - Output Helpers'):source.index('// MARK: - Agent Scheme Handler')]
 transport = source[source.index('// MARK: - Shared window transport'):source.index('// MARK: - Shared window model')]
+slot_key = source[source.index('func hubKey(session: String, slot:'):source.index('func hubTabID(')]
 harness = r'''
 if CommandLine.arguments.contains("--hub") {
     var byte: UInt8 = 0
@@ -69,6 +70,6 @@ for _ in 0..<50 {
 precondition(detached)
 print("PASS: native transport: URL keys, lock exclusion, large payload, one result, SIGPIPE, detached SETSID and stdio")
 '''
-(root / 'main.swift').write_text('import Foundation\nimport Darwin\n' + config + helpers + transport + harness)
+(root / 'main.swift').write_text('import Foundation\nimport Darwin\n' + config + helpers + transport + slot_key + harness)
 subprocess.run(['swiftc', '-O', '-module-cache-path', str(root / 'cache'), str(root / 'main.swift'), '-o', str(root / 'harness')], check=True)
 subprocess.run([str(root / 'harness'), str(root)], check=True, timeout=15)

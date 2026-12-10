@@ -44,6 +44,7 @@ cases = [
     ('completed', {'type': 'result', 'status': 'completed', 'data': {'choice': '✓', 'list': [1, None]}}, 0),
     ('scalar', {'type': 'result', 'status': 'completed', 'data': 'a\nquoted "value"'}, 0),
     ('null', {'type': 'result', 'status': 'completed', 'data': None}, 0),
+    ('shown', {'type': 'result', 'status': 'shown'}, 0),
     ('cancelled', {'type': 'result', 'status': 'cancelled'}, 1),
     ('timeout', {'type': 'result', 'status': 'timeout'}, 2),
     ('error', {'type': 'result', 'status': 'error', 'message': 'failed to load'}, 3),
@@ -94,7 +95,7 @@ for i, (name, result, code) in enumerate(cases):
     assert p.returncode == code, (name, p)
     assert len(p.stdout.splitlines()) == 1, (name, p)
     output = json.loads(p.stdout)
-    if isinstance(result, dict) and result.get('type') == 'result' and result['status'] in ['completed', 'cancelled', 'timeout', 'error']:
+    if isinstance(result, dict) and result.get('type') == 'result' and result['status'] in ['completed', 'shown', 'cancelled', 'timeout', 'error']:
         assert output == {k: v for k, v in result.items() if k != 'type'}, (name, output)
     else:
         assert output['status'] == 'error', (name, output)
@@ -109,6 +110,86 @@ for i, (name, result, code) in enumerate(cases):
                     'timeout': 0, 'width': 1180, 'height': 860}
     assert request == expected, request
 print('PASS: Unix client matrix: fragmented frames, Unicode, scalar/null data, all exits, malformed frames, EOF', flush=True)
+
+# New flags require tab mode, including when another mode would otherwise return early.
+for flag, value in [("--slot", ["main"]), ("--display", []), ("--group", ["Needs you"])]:
+    for prefix in [[], ["--hub"], ["--url", "https://example.com"]]:
+        p = run([*prefix, flag, *value])
+        assert p.returncode == 3, (flag, p)
+        assert json.loads(p.stdout) == {"status": "error", "message": flag + " requires --tab"}
+    assert flag in help_result.stderr
+    if value:
+        for suffix in [[], ["--display"]]:
+            p = run(["--tab", "--url", "https://example.com", flag, *suffix])
+            assert p.returncode == 3 and json.loads(p.stdout) == {"status": "error", "message": flag + " requires a value"}
+
+older = "the shared window is running an older webview-cli; close the window once and retry"
+for name, flags, version in [
+    ("all", ["--slot", "main 日本語", "--display", "--group", "Needs you"], {"type": "version"}),
+    ("slot", ["--slot", "main"], {"type": "version"}),
+    ("display", ["--display"], {"type": "version"}),
+    ("group", ["--group", "Needs you"], {"type": "version"}),
+    ("old", ["--display"], {"type": "result", "status": "error", "message": "Invalid open request"}),
+    ("other", ["--slot", "main"], {"type": "ok"}),
+    ("malformed", ["--group", "x"], None),
+    ("version-eof", ["--display"], "eof"),
+    ("silent", ["--display"], "silent"),
+]:
+    temp = root / ("flags-" + name)
+    directory = temp / f"wvcli-{os.getuid()}"
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / "hub.sock"))
+    server.listen(2)
+    received, failures = [], []
+    supported = isinstance(version, dict) and version.get("type") == "version"
+
+    def serve_flags():
+        try:
+            server.settimeout(8)
+            for index in range(2 if supported else 1):
+                connection, _ = server.accept()
+                with connection:
+                    connection.settimeout(7)
+                    received.append(json.loads(connection.makefile("rb").readline()))
+                    if index:
+                        reply = {"type": "result", "status": "shown"}
+                    else:
+                        reply = version
+                    if reply == "eof":
+                        continue
+                    if reply == "silent":
+                        assert connection.recv(1) == b"", "preflight did not time out"
+                        continue
+                    payload = b"bad json\n" if reply is None else (json.dumps(reply) + "\n").encode()
+                    connection.sendall(payload)
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve_flags)
+    thread.start()
+    p = run(["--tab", "--url", "https://example.com/a#part", "--session", "test", *flags],
+            dict(os.environ, TMPDIR=str(temp)))
+    thread.join(9)
+    assert not thread.is_alive() and not failures, (name, failures)
+    assert received[0] == {"type": "version"}, (name, received)
+    if supported:
+        assert p.returncode == 0 and json.loads(p.stdout) == {"status": "shown"}, (name, p)
+        frame = received[1]
+        slot = flags[flags.index("--slot") + 1] if "--slot" in flags else None
+        assert frame["key"] == "test\0" + ("slot:" + slot if slot is not None else "https://example.com/a")
+        for field in ["slot", "display", "group"]:
+            flag = "--" + field
+            if flag in flags:
+                assert frame[field] == (True if field == "display" else flags[flags.index(flag) + 1]), frame
+            else:
+                assert field not in frame, frame
+    else:
+        assert p.returncode == 3 and json.loads(p.stdout) == {"status": "error", "message": older}, (name, p)
+        assert len(received) == 1
+print("PASS: new flags, separate version/open connections, old/malformed/silent hubs, shown exit", flush=True)
 
 # Refuse unsafe preexisting directories rather than using or changing them.
 for mode in [0o755, 0o777]:

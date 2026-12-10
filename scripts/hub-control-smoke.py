@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desktop-only Task 2 smoke. Retains fixtures; never touches another hub."""
+"""Desktop-only shared-window control smoke. Retains fixtures; never touches another hub."""
 import datetime
 import hashlib
 import json
@@ -152,6 +152,103 @@ def main():
             assert reply.get("message", "").startswith("Failed to load:"), reply
             equal(tabs()["tabs"][-1]["state"], "error")
         case("load error state", error_case)
+        def slot_case():
+            page_b = root / "page-b.html"
+            page_b.write_text("<!doctype html><meta charset=utf-8><p>Page B</p>")
+            args = [binary, "--tab", "--session", "slots", "--slot", "main"]
+            first = subprocess.Popen([*args, "--url", url, "--title", "Page A", "--group", "Needs you"],
+                                     env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+            clients.append(first)
+            def slot_tab():
+                return [t for t in tabs()["tabs"] if t["session"] == "slots"]
+            until(lambda: len(slot_tab()) == 1)
+            before = tabs()["tabs"]
+            original = slot_tab()[0]
+            second = subprocess.Popen([*args, "--url", page_b.as_uri(), "--title", "Page B",
+                                       "--group", "Ignored"], env=env, stdout=log, stderr=log)
+            clients.append(second)
+            output, _ = first.communicate(timeout=5)
+            equal(first.returncode, 1)
+            equal(json.loads(output), {"status": "cancelled"})
+            until(lambda: slot_tab()[0]["url"] == page_b.as_uri())
+            current = slot_tab()[0]
+            equal(len(slot_tab()), 1)
+            equal([t["id"] for t in tabs()["tabs"]], [t["id"] for t in before])
+            for field in ["id", "openedAt", "group"]:
+                equal(current[field], original[field])
+            equal(current["id"], hashlib.sha256(b"slots\0slot:main").hexdigest()[:16])
+            equal(current["slot"], "main")
+            equal(current["group"], "Needs you")
+            equal(current["title"], "Page B")
+            equal(current["state"], "waiting")
+        case("slot URL replacement cancels waiter and retains id/order/group", slot_case)
+
+        def display_case():
+            display_page = root / "display.html"
+            display_page.write_text("""<!doctype html><meta charset=utf-8><p>Display</p>
+<script>
+window.webkit.messageHandlers.complete.postMessage({early:true});
+setTimeout(() => {
+  document.title = document.getElementById('__wvcli_status') ? 'Unexpected banner' : 'Display healthy';
+  window.webkit.messageHandlers.complete.postMessage({late:true});
+}, 300);
+</script>""")
+            started = time.monotonic()
+            client = subprocess.Popen([binary, "--tab", "--url", display_page.as_uri(),
+                                       "--session", "display", "--display", "--group", "Information"],
+                                      env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+            clients.append(client)
+            output, _ = client.communicate(timeout=5)
+            assert time.monotonic() - started < 5
+            equal(client.returncode, 0)
+            equal(json.loads(output), {"status": "shown"})
+            # Give the opener EOF and delayed complete time to reach the hub.
+            time.sleep(0.7)
+            tab = next(t for t in tabs()["tabs"] if t["session"] == "display")
+            equal(tab["state"], "shown")
+            equal(tab["display"], True)
+            equal(tab["title"], "Display healthy")
+            equal(tab["slot"], None)
+            equal(tab["group"], "Information")
+            log_text = (root / "process.log").read_text()
+            assert "[ignored] display\0" + display_page.as_uri() + " complete on display tab" in log_text
+            # Reopen a static display slot as a normal waiter: display mode must reset.
+            frame = {"type": "open", "url": url, "title": "Waiting again", "timeout": 0,
+                     "key": "display-reopen\0slot:info", "session": "display-reopen", "slot": "info", "display": True}
+            equal(request(frame), {"type": "result", "status": "shown"})
+            frame["display"] = False
+            conn = connect(frame)
+            until(lambda: any(t["session"] == "display-reopen" and not t["display"] and t["state"] == "waiting"
+                              for t in tabs()["tabs"]))
+            conn.close()
+            until(lambda: any(t["session"] == "display-reopen" and t["state"] == "detached"
+                              for t in tabs()["tabs"]))
+        case("display shown survives EOF/complete, and mode resets on reopen", display_case)
+
+        def display_eof_case():
+            frame = {"type": "open", "url": url, "title": "Early EOF", "session": "early-display",
+                     "key": "early-display\0" + url, "timeout": 0, "display": True}
+            conn = connect(frame)
+            conn.close()
+            until(lambda: any(t["session"] == "early-display" and t["state"] == "shown" for t in tabs()["tabs"]))
+            time.sleep(0.2)
+            equal(next(t for t in tabs()["tabs"] if t["session"] == "early-display")["state"], "shown")
+        case("display opener EOF does not detach before load", display_eof_case)
+
+        def display_error_case():
+            missing = (root / "display-missing.html").as_uri()
+            reply = request({"type": "open", "url": missing, "title": "Missing display", "session": "display-error",
+                             "key": "display-error\0slot:info", "slot": "info", "display": True, "timeout": 0})
+            equal(reply.get("status"), "error")
+            assert reply.get("message", "").startswith("Failed to load:"), reply
+            equal(next(t for t in tabs()["tabs"] if t["session"] == "display-error")["state"], "error")
+        case("display load failure returns error", display_error_case)
+
+        def invalid_slot_case():
+            for slot, key in [("main", "invalid\0" + url), (7, "invalid\0" + url)]:
+                equal(request({"type": "open", "url": url, "title": "Invalid", "session": "invalid",
+                               "key": key, "slot": slot, "timeout": 0}), invalid)
+        case("slot key and type validation", invalid_slot_case)
     except Exception as exc:
         failures += 1
         print(f"FAIL: setup or transport: {exc}", flush=True)
