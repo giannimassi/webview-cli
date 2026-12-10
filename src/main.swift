@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import Darwin
+import CryptoKit
 
 // MARK: - CLI Argument Parsing
 
@@ -3298,6 +3299,82 @@ final class HubPeer {
     }
 }
 
+// MARK: - Shared window model
+
+func hubKey(session: String, slot: String) -> String {
+    session + "\0slot:" + slot
+}
+
+func hubTabID(_ key: String) -> String {
+    SHA256.hash(data: Data(key.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+}
+
+struct HubArrangement {
+    var pinned: [String]
+    var inbox: String?
+    var notes: [String: String]
+    var groups: [(label: String, ids: [String])]
+
+    init?(json: [String: Any]) {
+        guard let pinned = (json["pinned"] ?? [String]()) as? [String],
+              let groups = (json["groups"] ?? [[String: Any]]()) as? [[String: Any]] else { return nil }
+        self.pinned = pinned
+        self.inbox = json["inbox"] as? String
+        self.notes = json["notes"] as? [String: String] ?? [:]
+        self.groups = []
+        for group in groups {
+            guard let label = group["label"] as? String,
+                  let ids = group["ids"] as? [String] else { return nil }
+            self.groups.append((label: label, ids: ids))
+        }
+    }
+}
+
+enum HubRow: Equatable {
+    case header(String)
+    case tab(String)
+}
+
+func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<String>, fixed: [String: Int]) -> [HubRow] {
+    // Reserve moved tabs before applying groups so their fixed row wins over membership.
+    let reserved = order.enumerated().filter { movedByUser.contains($0.element) && fixed[$0.element] != nil }
+        .sorted {
+            let left = fixed[$0.element]!, right = fixed[$1.element]!
+            return left == right ? $0.offset < $1.offset : left < right
+        }
+    var remaining = Set(order).subtracting(reserved.map { $0.element })
+    var rows: [HubRow] = []
+    if let arrangement = arrangement {
+        for id in arrangement.pinned where remaining.remove(id) != nil {
+            rows.append(.tab(id))
+        }
+        for group in arrangement.groups {
+            let ids = group.ids.filter { remaining.remove($0) != nil }
+            if !ids.isEmpty {
+                rows.append(.header(group.label))
+                rows.append(contentsOf: ids.map { .tab($0) })
+            }
+        }
+    }
+    for id in order where remaining.remove(id) != nil {
+        rows.append(.tab(id))
+    }
+    // Ascending insertion preserves valid row indices; clamp stale indices after removals.
+    for entry in reserved {
+        rows.insert(.tab(entry.element), at: max(0, min(fixed[entry.element]!, rows.count)))
+    }
+    return rows
+}
+
+func hubInsertIndex(rows: [HubRow], inbox: String?) -> Int {
+    guard let inbox = inbox, let index = rows.firstIndex(of: .header(inbox)) else { return rows.count }
+    return index + 1
+}
+
+func hubSeen(selected: Bool, windowKey: Bool, windowVisible: Bool, miniaturized: Bool) -> Bool {
+    selected && windowKey && windowVisible && !miniaturized
+}
+
 // MARK: - Shared window tabs
 
 final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
@@ -3423,7 +3500,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { loadFailed(navigation, error) }
 }
 
-final class HubRow: NSTableCellView {
+final class HubRowView: NSTableCellView {
     let sessionLabel = NSTextField(labelWithString: "")
     let titleLabel = NSTextField(labelWithString: "")
     let closeButton = NSButton(title: "×", target: nil, action: nil)
@@ -3611,7 +3688,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     }
     func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let tab = tabs[row], view = HubRow()
+        let tab = tabs[row], view = HubRowView()
         view.sessionLabel.stringValue = tab.session
         let marker = tab.state.isEmpty ? (tab.unread ? "● " : "") : tab.state + " · "
         view.titleLabel.stringValue = marker + tab.title

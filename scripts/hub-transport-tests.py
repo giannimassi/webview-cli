@@ -12,7 +12,7 @@ atexit.register(shutil.rmtree, root, ignore_errors=True)
 source = Path('src/main.swift').read_text()
 config = source[source.index('struct Config {'):source.index('func parseArgs()')]
 helpers = source[source.index('// MARK: - Output Helpers'):source.index('// MARK: - Agent Scheme Handler')]
-transport = source[source.index('// MARK: - Shared window transport'):source.index('// MARK: - Shared window tabs')]
+transport = source[source.index('// MARK: - Shared window transport'):source.index('// MARK: - Shared window model')]
 harness = r'''
 if CommandLine.arguments.contains("--hub") {
     var byte: UInt8 = 0

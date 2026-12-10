@@ -21,6 +21,7 @@ install: $(BINARY)
 test: $(BINARY)
 	@python3 scripts/hub-tests.py ./$(BINARY)
 	@python3 scripts/hub-transport-tests.py
+	@python3 scripts/hub-model-tests.py
 	@python3 scripts/check-js-syntax.py || (echo "FAIL: embedded JS has syntax errors (see above)" && exit 1)
 	@node scripts/runtime-smoke.mjs || (echo "FAIL: runtime smoke (see above) — embedded JS functionally broken" && exit 1)
 	@node scripts/editor-runtime-smoke.mjs || (echo "FAIL: editor runtime smoke (see above) — editor JS functionally broken" && exit 1)
