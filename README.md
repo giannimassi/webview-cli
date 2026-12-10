@@ -1,7 +1,7 @@
 <h1 align="center">webview-cli</h1>
 <p align="center">
   <strong>Native macOS UIs for CLI AI agents.</strong><br>
-  <sub>~450KB · ~180ms cold start · no Electron · no npm · no runtime</sub>
+  <sub>~530KB · ~180ms cold start · no Electron · no npm · no runtime</sub>
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="https://github.com/giannimassi/webview-cli/actions"><img src="https://github.com/giannimassi/webview-cli/workflows/CI/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
   <img src="https://img.shields.io/badge/macOS-12%2B%20·%20Apple%20Silicon-black" alt="macOS 12+, Apple Silicon">
-  <img src="https://img.shields.io/badge/binary-~450KB-green" alt="~450KB">
+  <img src="https://img.shields.io/badge/binary-~530KB-green" alt="~530KB">
   <img src="https://img.shields.io/badge/cold%20start-~180ms-orange" alt="~180ms">
 </p>
 
@@ -24,7 +24,7 @@ curl -sSL https://raw.githubusercontent.com/giannimassi/webview-cli/main/install
 
 ---
 
-## ~450KB vs Electron's 50MB+
+## ~530KB vs Electron's 50MB+
 
 Your AI agent needs to ask you a question that doesn't fit in a terminal prompt. The choices today:
 
@@ -33,11 +33,11 @@ Your AI agent needs to ask you a question that doesn't fit in a terminal prompt.
 - **`osascript` AppleScript dialog:** built-in, ~300ms, gives you 2 buttons and a text field. Useless for anything structured.
 - **Terminal `[y/N]`:** the default. Fine for yes/no, terrible for "review this diff" or "pick one of these 12 PRs."
 
-**webview-cli:** ~450KB single binary, ~180ms cold start, a real native macOS window, structured JSON back to the agent, process dies clean.
+**webview-cli:** ~530KB single binary, ~180ms cold start, a real native macOS window, structured JSON back to the agent, process dies clean.
 
 | | webview-cli | Electron | Tauri / Wails | osascript |
 |---|---|---|---|---|
-| Binary size | **~450KB** | 50MB+ | 8–15MB | built-in |
+| Binary size | **~530KB** | 50MB+ | 8–15MB | built-in |
 | Cold start | **~180ms** | 500–800ms | 300–500ms | ~300ms |
 | Rich HTML/CSS UI | ✅ | ✅ | ✅ | ❌ |
 | Structured JSON out | ✅ | app-specific | app-specific | ❌ (string) |
@@ -274,6 +274,43 @@ The first client sets `--width` / `--height` (defaults: 1180×860); `--title` an
 `--timeout` apply per tab. Without `--tab`, existing modes behave as before.
 The hub starts detached automatically; logs are in `$TMPDIR/wvcli-<uid>/hub.log`
 (or `/tmp/wvcli-<uid>/hub.log` for an overlong TMPDIR).
+
+With 0.6+, `--slot <name>` reuses one tab per session across different URLs.
+Reopening cancels its previous waiting client: keep all pending questions on one
+page. `--display` returns `{"status":"shown"}` after load and leaves a readable
+tab without a detached banner. `--group <label>` places a new tab in an existing
+group (waiting tabs take inbox precedence). These flags require `--tab`.
+
+Controllers can inspect and arrange the window:
+
+```bash
+webview-cli hub version
+webview-cli hub list
+webview-cli hub arrange < arrangement.json
+webview-cli hub close <id>                 # refuses a waiting tab
+webview-cli hub close <id> --force         # cancels its waiting client
+```
+
+`list` returns ids, sidebar order, selected tab, state and whether each tab has been
+seen while the window was visible and key. Arrangements set pins, ordered groups,
+an inbox for fresh questions and sidebar notes. Human drags are respected until
+that tab is reopened. Control commands never launch the hub; without one, `list`
+returns an empty list and the other commands exit 1. No control command submits a
+result for the user. An older running hub must be closed once after upgrading.
+
+Live tabs keep the page open across exchanges:
+
+```bash
+webview-cli --tab --url file:///tmp/chat/index.html --session demo --slot chat --live
+webview-cli hub update <id> < update.json
+```
+
+`--live` needs a slot and cannot use `--display`. Page events (`Kit.live.send(data)`)
+appear as JSON lines on stdout. Stdin JSON lines or `hub update` deliver data to
+`Kit.live.on(fn)` through the `webview-cli:update` DOM event. Events and updates do
+not complete the tab; only a human action in the page should call `complete()`.
+See [the protocol](docs/protocol.md#shared-window-socket-protocol---tab) for frame
+shapes, exit codes and lifecycle details.
 
 For desktop validation, run `bash scripts/hub-smoke.sh ./webview-cli`.
 `make test` runs without windows: it checks native input, file operations and

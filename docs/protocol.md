@@ -6,7 +6,7 @@ The wire protocol `webview-cli` speaks with its parent process.
 
 `webview-cli` is a short-lived CLI. A parent process (shell script, AI agent, automation tool) spawns it with arguments, pipes data on stdin, reads result from stdout, checks exit code, and continues.
 
-The binary **blocks** until the user interacts with the window, the window is closed, or the timeout fires. There is no long-running daemon.
+The binary **blocks** until the user interacts with the window, the window is closed, or the timeout fires. Shared-window mode uses a detached hub that lives until its last tab or window closes.
 
 ## Command-line arguments
 
@@ -31,7 +31,7 @@ Options:
 
 **Note:** `--markdown`, `--a2ui`, `--editor`, and `--url` are mutually exclusive. Exactly one must be specified.
 
-The shared window also accepts `--slot <name>`, `--display`, and `--group <label>`; each requires `--tab`.
+The shared window accepts `--tab` with `--session <name>`, plus `--slot <name>`, `--display`, `--live`, and `--group <label>`; the latter four require `--tab`. `--live` also requires a slot and cannot use display mode.
 
 ## Stdin protocol
 
@@ -369,7 +369,7 @@ For non-live opens, the hub replies once, then closes the connection:
 
 The client removes `type`, prints exactly one existing stdout envelope and exits
 0 (completed or shown) / 1 / 2 / 3. Missing or malformed replies produce error JSON and exit 3.
-Data can be any JSON value, including null. Hub diagnostics never reach client stdout.
+Data can be any JSON value, including null. A page `complete()` whose body is not valid JSON ends the client with `{"type":"result","status":"error","message":"page result is not valid JSON"}` on the socket (the CLI removes `type` and exits 3). Hub diagnostics never reach client stdout.
 
 The socket is `$TMPDIR/wvcli-<uid>/hub.sock`, falling back to `/tmp/wvcli-<uid>/hub.sock`
 when the path would exceed `sun_path`. The directory must belong to the current
