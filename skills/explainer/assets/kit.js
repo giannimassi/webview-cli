@@ -246,7 +246,7 @@
       apply.disabled=missing>0;
       // Named formatters are explicit window functions; never evaluate a string.
       const formatter=typeof data.totalLabel==='string' && Object.prototype.hasOwnProperty.call(window,data.totalLabel) && typeof window[data.totalLabel]==='function' ? window[data.totalLabel] : null;
-      total.textContent=(weighted?(formatter?String(formatter(sum)):'Total: '+fmt(sum)+(data.unit||'')):'')+(missing?(weighted?' · ':'')+missing+' still need a pick':'');
+      total.textContent=(weighted?(formatter?String(formatter(sum)):'Total: '+fmt(sum)+(data.unit||'')):'')+(missing?(weighted?' · ':'')+'Picks needed: '+missing:'');
     };
     el.addEventListener('change',refresh); refresh();
     const send=payload=>{

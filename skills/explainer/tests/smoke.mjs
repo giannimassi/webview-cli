@@ -131,7 +131,7 @@ for(const bridge of [false,true]){
     const apply=gated.querySelector('button[type=submit]');
     check(!gated.querySelector('input:checked'),'no default leaves nothing checked');
     check(!gated.querySelector('.rec'),'no default has no recommendation');
-    check(apply.disabled && gated.querySelector('.review-total').textContent.includes('1 still need a pick'),'pending pick disables Apply and is counted');
+    check(apply.disabled && gated.querySelector('.review-total').textContent.includes('Picks needed: 1'),'pending pick disables Apply and is counted');
     const count=messages.length;submit(w,gated);
     check(messages.length===count && gated.querySelector('output').hidden,'programmatic submit cannot bypass pending pick');
     const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
@@ -144,7 +144,7 @@ for(const bridge of [false,true]){
     {id:'first',default:null,choices:[{value:'yes',label:'Yes'}]},
     {id:'second',choices:[{value:'no',label:'No'}]}
   ]});
-  check(mixed.querySelector('.review-total').textContent==='2 still need a pick','unweighted footer counts all unanswered cards');
+  check(mixed.querySelector('.review-total').textContent==='Picks needed: 2','unweighted footer counts all unanswered cards');
   const missingCards=mixed.querySelectorAll('.review-card');
   for(const index of [1,2]){
     const pick=missingCards[index].querySelector('input');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
