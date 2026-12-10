@@ -3404,6 +3404,37 @@ func hubAnchors(rows: [HubRow]) -> [String: HubAnchor] {
     return anchors
 }
 
+// Apply the visible drop and persist its membership order only after an arrange.
+func hubDrop(_ id: String, at row: Int, rows: inout [HubRow], arrangement: inout HubArrangement?) -> HubAnchor? {
+    guard let old = rows.firstIndex(of: .tab(id)), (0...rows.count).contains(row) else { return nil }
+    rows.remove(at: old)
+    let index = row > old ? row - 1 : row
+    rows.insert(.tab(id), at: index)
+    let anchor = hubAnchors(rows: rows)[id]!
+    if var next = arrangement {
+        next.place(id, in: anchor.section)
+        // Count only target-section members before the drop, excluding unclaimed rows.
+        func insert(_ ids: inout [String]) {
+            ids.removeAll { $0 == id }
+            let members = Set(ids)
+            var offset = 0
+            for entry in rows.prefix(index) {
+                switch entry {
+                case .header: offset = 0
+                case .tab(let other): if members.contains(other) { offset += 1 }
+                }
+            }
+            ids.insert(id, at: min(offset, ids.count))
+        }
+        if let label = anchor.section {
+            let group = next.groups.firstIndex { $0.label == label }!
+            insert(&next.groups[group].ids)
+        } else { insert(&next.pinned) }
+        arrangement = next
+    }
+    return anchor
+}
+
 func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<String>, fixed: [String: HubAnchor]) -> [HubRow] {
     let reserved = order.filter { movedByUser.contains($0) && fixed[$0] != nil }
     var remaining = Set(order).subtracting(reserved)
@@ -3968,15 +3999,8 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         guard info.draggingSource as? NSTableView === table,
               let id = info.draggingPasteboard.string(forType: dragType),
               let tab = tabs.first(where: { hubTabID($0.key) == id }),
-              let old = rows.firstIndex(of: .tab(id)), (0...rows.count).contains(row) else { return false }
-        var group: String?
-        for entry in rows.prefix(row) { if case .header(let label) = entry { group = label } }
-        rows.remove(at: old)
-        rows.insert(.tab(id), at: row > old ? row - 1 : row)
-        tab.movedByUser = true; tab.group = group; tab.updatedAt = Date()
-        if arrangement == nil { arrangement = HubArrangement(json: [:]) }
-        arrangement?.place(id, in: group)
-        if group == nil { arrangement?.pinned.append(id) }
+              let anchor = hubDrop(id, at: row, rows: &rows, arrangement: &arrangement) else { return false }
+        tab.movedByUser = true; tab.group = anchor.section; tab.updatedAt = Date()
         // Preserve the exact drop order, removing headers emptied by the drop.
         let present = Set(tabs.compactMap { $0.group })
         rows.removeAll { if case .header(let label) = $0 { return !present.contains(label) }; return false }

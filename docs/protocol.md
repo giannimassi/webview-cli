@@ -485,8 +485,12 @@ placement, so the next arrange may move it.
 Drag a tab to reorder it. Local drags use pasteboard type `public.text` carrying
 the tab id. Headers cannot be dragged or selected. A drop assigns the group of the
 header above the drop row, or null before any header, and sets `movedByUser:true`.
-A drop above the first header keeps or sets pin membership (pinned:true);
-a drop into a named section removes pin membership. The position is anchored to
+Before the first arrange, a drop only reorders tabs and does not create an
+arrangement or pin membership. After an arrange, a drop above the first header
+keeps or sets pin membership (pinned:true); a drop into a named section removes
+pin membership. Membership is inserted at the drop offset among that section's
+member ids, so clearing the moved flag on reopen preserves the order on later
+layout passes. The position is anchored to
 that section and the tab's offset among its tabs, clamped to the section's current
 tab count. A section with any tabs, including moved tabs, shows its header.
 Later arrangements and inbox arrivals preserve these anchors. A user-moved reopen

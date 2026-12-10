@@ -159,6 +159,54 @@ cleanup.remove("a")
 precondition(cleanup.pinned.isEmpty && cleanup.notes == ["b": "keep"] && cleanup.groups[0].ids == ["b"])
 precondition(hubLayout(order: ["b", "a"], arrangement: cleanup, movedByUser: [], fixed: [:])
     == [.header("G"), .tab("b"), .tab("a")])
+// Round 2: pre-arrange drop -> reopen clears flag/anchor -> close x -> layout.
+var noArrangement: HubArrangement? = nil
+var preArrangeRows: [HubRow] = [.tab("x"), .tab("y"), .tab("z")]
+precondition(hubDrop("z", at: 1, rows: &preArrangeRows, arrangement: &noArrangement)
+    == HubAnchor(section: nil, offset: 1))
+precondition(noArrangement == nil && preArrangeRows == [.tab("x"), .tab("z"), .tab("y")])
+precondition(hubLayout(order: ["x", "z", "y"], arrangement: noArrangement, movedByUser: [], fixed: [:]) == preArrangeRows)
+precondition(hubLayout(order: ["z", "y"], arrangement: noArrangement, movedByUser: [], fixed: [:])
+    == [.tab("z"), .tab("y")])
+// Named and pinned sections retain the drop order after reopen clears reservations.
+for named in [false, true] {
+    var arranged: HubArrangement? = HubArrangement(json: named
+        ? ["groups": [["label": "G", "ids": ["a", "b", "c"]]]]
+        : ["pinned": ["a", "b", "c"]])!
+    let prefix: [HubRow] = named ? [.header("G")] : []
+    var dropRows = prefix + [.tab("a"), .tab("b"), .tab("c")]
+    let dropAnchor = hubDrop("c", at: prefix.count + 1, rows: &dropRows, arrangement: &arranged)!
+    precondition(dropAnchor == HubAnchor(section: named ? "G" : nil, offset: 1))
+    precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["a", "c", "b"])
+    precondition(hubLayout(order: ["a", "c", "b"], arrangement: arranged, movedByUser: ["c"], fixed: ["c": dropAnchor]) == dropRows)
+    precondition(hubLayout(order: ["a", "c", "b"], arrangement: arranged, movedByUser: [], fixed: [:])
+        == prefix + [.tab("a"), .tab("c"), .tab("b")])
+    arranged!.remove("a")
+    dropRows.removeAll { $0 == .tab("a") }
+    precondition(hubLayout(order: ["c", "b"], arrangement: arranged, movedByUser: [], fixed: [:])
+        == prefix + [.tab("c"), .tab("b")])
+    // Downward drop to the section end, then to its start.
+    precondition(hubDrop("c", at: dropRows.count, rows: &dropRows, arrangement: &arranged) != nil)
+    precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["b", "c"])
+    precondition(hubDrop("c", at: prefix.count, rows: &dropRows, arrangement: &arranged) != nil)
+    precondition((named ? arranged!.groups[0].ids : arranged!.pinned) == ["c", "b"])
+}
+// Cross-section drop removes previous membership and counts members, not trailing rows.
+var cross: HubArrangement? = HubArrangement(json: ["pinned": ["c"], "notes": ["c": "keep"],
+    "groups": [["label": "G", "ids": ["a", "b"]]]])!
+var crossRows: [HubRow] = [.tab("c"), .header("G"), .tab("a"), .tab("b"), .tab("unclaimed")]
+precondition(hubDrop("c", at: crossRows.count, rows: &crossRows, arrangement: &cross)
+    == HubAnchor(section: "G", offset: 3))
+precondition(cross!.pinned.isEmpty && cross!.groups[0].ids == ["a", "b", "c"] && cross!.notes["c"] == "keep")
+precondition(hubLayout(order: ["a", "b", "unclaimed", "c"], arrangement: cross, movedByUser: [], fixed: [:])
+    == [.header("G"), .tab("a"), .tab("b"), .tab("c"), .tab("unclaimed")])
+precondition(hubDrop("c", at: 0, rows: &crossRows, arrangement: &cross) == HubAnchor(section: nil, offset: 0))
+precondition(cross!.pinned == ["c"] && cross!.groups[0].ids == ["a", "b"])
+let unchangedRows = crossRows
+precondition(hubDrop("missing", at: 0, rows: &crossRows, arrangement: &cross) == nil)
+precondition(hubDrop("c", at: -1, rows: &crossRows, arrangement: &cross) == nil)
+precondition(hubDrop("c", at: crossRows.count + 1, rows: &crossRows, arrangement: &cross) == nil)
+precondition(crossRows == unchangedRows && cross!.pinned == ["c"])
 // Nil-section anchors win over controller group claims and stay above every header.
 precondition(hubAnchors(rows: [.tab("p"), .header("G"), .tab("a")])["p"] == HubAnchor(section: nil, offset: 0))
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: "Missing") == 1)
