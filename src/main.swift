@@ -921,10 +921,13 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
                 writeStderr("[js-error] \(errMsg) at \(errUrl):\(errLine)")
                 return
             }
+            // A snapshot run ends when the PNG is written, not when the page completes.
+            if config.snapshot != nil { return }
             emitAndExit(status: "completed", data: message.body, code: 0)
         case "ready":
             writeStderr("[ready] Page signaled ready")
-            snapshotAndExit(status: "completed", code: 0, delay: 0.6)
+            // Only the page itself decides it is ready: an iframe's ready would capture a half-drawn page.
+            if message.frameInfo.isMainFrame { snapshotAndExit(status: "completed", code: 0, delay: 0.6) }
         case "navigate":
             if let body = message.body as? [String: Any],
                let path = body["path"] as? String {
