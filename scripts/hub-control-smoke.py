@@ -225,6 +225,26 @@ setTimeout(() => {
                               for t in tabs()["tabs"]))
         case("display shown survives EOF/complete, and mode resets on reopen", display_case)
 
+        def display_js_error_case():
+            error_page = root / "display-js-error.html"
+            error_page.write_text("""<!doctype html><meta charset=utf-8><p>Display JS error</p>
+<script>throw new Error('display load failure');</script>""")
+            error_url = error_page.as_uri()
+            key = "display-js-error\0" + error_url
+            client = subprocess.Popen([binary, "--tab", "--url", error_url,
+                                       "--session", "display-js-error", "--display"],
+                                      env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+            clients.append(client)
+            output, _ = client.communicate(timeout=5)
+            equal(client.returncode, 0)
+            equal(json.loads(output), {"status": "shown"})
+            def error_logged():
+                return any(line.startswith("[js-error] " + key + " ")
+                           for line in (root / "process.log").read_text().splitlines())
+            until(error_logged)
+            assert "[ignored] " + key + " complete on display tab" not in (root / "process.log").read_text()
+        case("display JS error is logged and client still returns shown", display_js_error_case)
+
         def display_eof_case():
             frame = {"type": "open", "url": url, "title": "Early EOF", "session": "early-display",
                      "key": "early-display\0" + url, "timeout": 0, "display": True}

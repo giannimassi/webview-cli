@@ -3515,9 +3515,10 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             if let body = message.body as? [String: Any], let str = body["url"] as? String,
                let url = URL(string: str), ["http", "https"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
         case "complete":
-            if display { writeStderr("[ignored] \(key) complete on display tab"); return }
             if let body = message.body as? [String: Any], body["__webview_cli_error"] as? Bool == true {
                 writeStderr("[js-error] \(key) \(body["message"] ?? "") at \(body["url"] ?? ""):\(body["line"] ?? 0)")
+            } else if display {
+                writeStderr("[ignored] \(key) complete on display tab")
             } else if peer != nil {
                 finish("completed", data: message.body); state = "✓ sent"
                 showBanner("Sent to \(session)"); hub?.refresh()
