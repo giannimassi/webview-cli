@@ -177,6 +177,50 @@ window.addEventListener('load',()=>window.webkit.messageHandlers.event.postMessa
             equal(proc.stdout.read(), b"")
         case("live CLI hello, controller and stdin updates, EOF, refusal and forced close", live_case)
 
+        def invalid_page_json_case():
+            invalid_page = root / "invalid-event.html"
+            invalid_page.write_text("""<!doctype html><script>
+window.addEventListener('load',()=>{
+  window.webkit.messageHandlers.event.postMessage({at:new Date()});
+  window.webkit.messageHandlers.event.postMessage({ok:1});
+});
+</script>""")
+            proc = subprocess.Popen([binary, "--tab", "--url", invalid_page.as_uri(),
+                                     "--session", "invalid-event", "--slot", "chat", "--live"],
+                                    env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=log, bufsize=0)
+            clients.append(proc)
+            assert select.select([proc.stdout], [], [], 8)[0], "valid event timed out"
+            equal(json.loads(proc.stdout.readline()), {"event": {"ok": 1}})
+            equal(request({"type": "version"})["type"], "version")
+            tab = next(t for t in tabs()["tabs"] if t["session"] == "invalid-event")
+            equal(request({"type": "close", "ids": [tab["id"]], "force": True}),
+                  {"type": "closed", "closed": [tab["id"]], "refused": [], "unknown": []})
+            tail, _ = proc.communicate(timeout=8)
+            equal([json.loads(line) for line in tail.splitlines()], [{"status": "cancelled"}])
+            equal(proc.returncode, 1)
+            until(lambda: "live event exceeds 1 MiB or is invalid JSON" in (root / "process.log").read_text())
+
+            invalid_page = root / "invalid-complete.html"
+            invalid_page.write_text("<!doctype html><script>window.webkit.messageHandlers.complete.postMessage({at:new Date()})</script>")
+            # Raw wire coverage checks the hub's result envelope including type.
+            equal(request({"type": "open", "url": invalid_page.as_uri(), "title": "invalid-complete", "session": "invalid-complete",
+                           "key": "invalid-complete\0" + invalid_page.as_uri(), "timeout": 0}),
+                  {"type": "result", "status": "error", "message": "page result is not valid JSON"})
+            equal(request({"type": "version"})["type"], "version")
+            # CLI coverage checks the printed envelope and existing error exit code.
+            for flags in [["--tab", "--session", "invalid-complete-cli"], []]:
+                result = subprocess.run([binary, "--url", invalid_page.as_uri(), *flags],
+                                        env=env, capture_output=True, text=True, timeout=8)
+                equal(result.returncode, 3)
+                equal([json.loads(line) for line in result.stdout.splitlines()],
+                      [{"status": "error", "message": "page result is not valid JSON"}])
+                equal(request({"type": "version"})["type"], "version")
+            # Leave the window as later cases expect it: remove the finished invalid-* tabs.
+            leftover = [t["id"] for t in tabs()["tabs"] if t["session"].startswith("invalid-complete")]
+            equal(request({"type": "close", "ids": leftover, "force": True})["closed"], leftover)
+        case("invalid page event/complete JSON cannot crash hub or single window", invalid_page_json_case)
+
         def live_edge_case():
             edge_page = root / "live-edge.html"
             edge_page.write_text("""<!doctype html><script>

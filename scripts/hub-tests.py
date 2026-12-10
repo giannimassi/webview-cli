@@ -407,4 +407,100 @@ for mode in ['pipe-open', 'devnull']:
     thread.join(9)
     assert not thread.is_alive() and not failures, failures
 print('PASS: live event flush before result, no-pipe stdin, exit while stdin remains open', flush=True)
+# Non-terminal stdin includes regular files and Node-style socket pipes.
+for mode in ['file', 'socket', 'tty']:
+    master = slave = None
+    if mode == 'tty':
+        try:
+            import pty
+            master, slave = pty.openpty()
+        except (ImportError, OSError) as error:
+            print(f'SKIP: live tty stdin (pty.openpty unavailable: {error})', flush=True)
+            continue
+    temp = root / ('live-stdin-' + mode)
+    directory = temp / f'wvcli-{os.getuid()}'
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / 'hub.sock'))
+    server.listen(2)
+    received, failures = [], []
+    values = [{'source': mode}, None, 17]
+    payload = ''.join(json.dumps(value) + '\n' for value in values).encode()
+    writer = None
+    if mode == 'file':
+        fixture = temp / 'updates.jsonl'
+        fixture.write_bytes(payload)
+        source = fixture.open('rb')
+    elif mode == 'socket':
+        source, writer = socket.socketpair()
+        writer.sendall(payload)
+        writer.shutdown(socket.SHUT_WR)
+    else:
+        source = slave
+        os.write(master, payload)
+
+    def serve_stdin():
+        try:
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(8)
+                assert json.loads(connection.makefile('rb').readline()) == {'type': 'version'}
+                connection.sendall(b'{"type":"version"}\n')
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(8)
+                stream = connection.makefile('rb')
+                assert json.loads(stream.readline())['live'] is True
+                if mode == 'tty':
+                    # No update bytes, even though the terminal has complete lines ready.
+                    connection.settimeout(0.3)
+                    try:
+                        unexpected = connection.recv(1)
+                    except socket.timeout:
+                        pass
+                    else:
+                        raise AssertionError(('tty forwarded or detached', unexpected))
+                else:
+                    for _ in values:
+                        received.append(json.loads(stream.readline()))
+                    # EOF on either stdin source must leave the live socket attached.
+                    connection.settimeout(0.3)
+                    try:
+                        unexpected = connection.recv(1)
+                    except socket.timeout:
+                        pass
+                    else:
+                        raise AssertionError(('stdin EOF detached or extra frame', unexpected))
+                connection.sendall(b'{"type":"event","data":"still attached"}\n'
+                                   b'{"type":"result","status":"cancelled"}\n')
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve_stdin)
+    thread.start()
+    try:
+        p = subprocess.run([binary, '--tab', '--url', 'https://example.com', '--slot', 'chat', '--live'],
+                           env=dict(os.environ, TMPDIR=str(temp)), stdin=source,
+                           capture_output=True, text=True, timeout=10)
+        thread.join(9)
+        assert not thread.is_alive() and not failures, (mode, failures)
+        assert received == ([] if mode == 'tty' else [{'type': 'update', 'data': v} for v in values]), received
+        assert p.returncode == 1, (mode, p)
+        assert [json.loads(line) for line in p.stdout.splitlines()] == [
+            {'event': 'still attached'}, {'status': 'cancelled'}], (mode, p)
+        notice = '[live] stdin is a terminal; updates come through hub update'
+        assert p.stderr.splitlines() == ([notice] if mode == 'tty' else []), (mode, p)
+    finally:
+        if mode == 'tty':
+            os.close(slave)
+            os.close(master)
+        else:
+            source.close()
+        if writer is not None:
+            writer.close()
+print('PASS: live regular-file/socket stdin forwards, EOF stays attached, tty skips with notice', flush=True)
+
 print('All hub non-GUI tests pass', flush=True)

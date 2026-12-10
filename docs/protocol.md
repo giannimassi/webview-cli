@@ -414,15 +414,21 @@ The open socket carries newline-delimited frames in both directions. The page
 posts any JSON value to `window.webkit.messageHandlers.event.postMessage(data)`;
 the hub sends `{"type":"event","data":…}` without ending the tab. Payloads whose
 serialized UTF-8 JSON exceeds 1 MiB are dropped and logged; exactly 1 MiB is
-allowed. Events from non-live tabs are ignored. Events after opener disconnect
+allowed. Invalid JSON event bodies (including Date and non-finite numbers) are dropped
+and logged. Events from non-live tabs are ignored. Events after opener disconnect
 are dropped with `[ignored] <key> event on detached live tab`.
 
 The live CLI immediately writes and flushes each event as `{"event":<data>}` on
 stdout, then prints the usual result envelope and exits with its usual code when
-the final result arrives. It forwards each JSON line from piped stdin as
+the final result arrives. It forwards each JSON line from non-terminal stdin
+(pipe, socket or regular file) as
 `{"type":"update","data":…}` on the open socket. Objects, arrays, scalars and
 null are supported. Invalid stdin JSON is logged and skipped. Closing stdin does
-not close the socket or end the tab. When stdin is not a pipe, only events are read.
+not close the socket or end the tab. When stdin is a terminal, it is not read;
+stderr reports that updates come through `hub update`.
+
+The transport limit is 4 MiB per frame. An oversized frame on a live connection
+ends its read loop and detaches the tab; it is not skipped like an invalid update.
 
 An attached opener may send `{"type":"update","data":…}` on its live connection.
 Malformed JSON, wrong frame types and updates missing `data` are logged and

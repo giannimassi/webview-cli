@@ -961,6 +961,10 @@ class AppCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, NS
             }
             // A snapshot run ends when the PNG is written, not when the page completes.
             if config.snapshot != nil { return }
+            guard JSONSerialization.isValidJSONObject([message.body]) else {
+                emitAndExit(status: "error", message: "page result is not valid JSON", code: 3)
+                return
+            }
             emitAndExit(status: "completed", data: message.body, code: 0)
         case "ready":
             writeStderr("[ready] Page signaled ready")
@@ -3405,8 +3409,7 @@ func runHubClient(_ config: Config) -> Never {
         request["group"] = config.group
         guard hubWrite(fd, request) else { fail("Hub disconnected without a valid result") }
         if config.live {
-            var info = stat()
-            if fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO {
+            if isatty(STDIN_FILENO) == 0 {
                 let updateFD = dup(fd)
                 guard updateFD >= 0 else { fail("Cannot open live stdin writer") }
                 _ = fcntl(updateFD, F_SETFD, FD_CLOEXEC)
@@ -3420,6 +3423,8 @@ func runHubClient(_ config: Config) -> Never {
                         if !hubWrite(updateFD, ["type": "update", "data": data]) { return }
                     }
                 }
+            } else {
+                writeStderr("[live] stdin is a terminal; updates come through hub update")
             }
         }
         let reader = HubFrameReader(fd)
@@ -3741,7 +3746,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: [.fragmentsAllowed]),
               let text = String(data: bytes, encoding: .utf8),
               let literal = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]),
-              let quoted = String(data: literal, encoding: .utf8) else { return }
+              let quoted = String(data: literal, encoding: .utf8) else {
+            writeStderr("[ignored] \(key) live update serialization failed"); return
+        }
         // JSON.parse preserves keys such as __proto__ instead of treating them as JS syntax.
         let json = "JSON.parse(\(quoted))"
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('webview-cli:update',{detail:\(json)}))", completionHandler: nil)
@@ -3761,7 +3768,8 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         case "event":
             guard live else { writeStderr("[ignored] \(key) event on non-live tab"); return }
             guard let peer = peer else { writeStderr("[ignored] \(key) event on detached live tab"); return }
-            guard let bytes = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
+            guard JSONSerialization.isValidJSONObject([message.body]),
+                  let bytes = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
                   bytes.count <= 1024 * 1024 else {
                 writeStderr("[ignored] \(key) live event exceeds 1 MiB or is invalid JSON"); return
             }
@@ -3776,6 +3784,11 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             } else if display {
                 writeStderr("[ignored] \(key) complete on display tab")
             } else if peer != nil {
+                guard JSONSerialization.isValidJSONObject([message.body]) else {
+                    finish("error", message: "page result is not valid JSON"); state = "error"
+                    showBanner("page result is not valid JSON"); hub?.refresh()
+                    return
+                }
                 finish("completed", data: message.body); state = "✓ sent"
                 showBanner("Sent to \(session)"); hub?.refresh()
             } else { writeStderr("[complete ignored] \(key) \(state)") }
