@@ -310,4 +310,101 @@ for refused in [False, True]:
         assert not list(temp.rglob("hub.log")) and not list(temp.rglob("hub.lock")), args
         assert sockpath.exists() == refused, args
 print("PASS: hub bad args and ENOENT/ECONNREFUSED matrix; no hub socket/log/lock created", flush=True)
+
+# Live clients preserve coalesced/fragmented frames and forward JSON stdin lines.
+assert '--live' in help_result.stderr
+for flags, message in [(['--live'], '--live requires --tab'),
+                        (['--tab', '--url', 'https://example.com', '--live'], '--live requires --slot'),
+                        (['--tab', '--url', 'https://example.com', '--slot', 'x', '--live', '--display'], '--live cannot use --display')]:
+    p = run(flags)
+    assert p.returncode == 3 and json.loads(p.stdout)['message'] == message, p
+for index, final in enumerate(['cancelled', 'completed', 'timeout', 'error']):
+    temp = root / ('live-' + str(index))
+    directory = temp / f'wvcli-{os.getuid()}'
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / 'hub.sock'))
+    server.listen(2)
+    received, failures = [], []
+    values = [{'x': 1}, None, ['日本語'], True, 17, 'text']
+    def serve_live():
+        try:
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                assert json.loads(connection.makefile('rb').readline()) == {'type': 'version'}
+                connection.sendall(b'{"type":"version"}\n')
+            connection, _ = server.accept()
+            with connection:
+                connection.settimeout(8)
+                stream = connection.makefile('rb')
+                opened = json.loads(stream.readline())
+                assert opened['live'] is True and opened['slot'] == 'chat', opened
+                for _ in values:
+                    received.append(json.loads(stream.readline()))
+                events = [{'type': 'event', 'data': {'hello': 1}}, {'type': 'event', 'data': None}]
+                payload = ''.join(json.dumps(f) + '\n' for f in [*events, {'type': 'result', 'status': final}]).encode()
+                connection.sendall(payload[:7])
+                connection.sendall(payload[7:])
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+    thread = threading.Thread(target=serve_live)
+    thread.start()
+    p = run(['--tab', '--url', 'https://example.com', '--slot', 'chat', '--live'],
+            dict(os.environ, TMPDIR=str(temp)), 'bad json\n' + '\n'.join(json.dumps(v) for v in values))
+    thread.join(9)
+    assert not thread.is_alive() and not failures, failures
+    assert received == [{'type': 'update', 'data': v} for v in values], received
+    assert [json.loads(line) for line in p.stdout.splitlines()] == [{'event': {'hello': 1}}, {'event': None}, {'status': final}], p
+    assert p.returncode == {'cancelled': 1, 'completed': 0, 'timeout': 2, 'error': 3}[final], p
+print('PASS: live validation, coalesced/fragmented events, scalar/null updates, malformed stdin, final exits', flush=True)
+
+# Observe a flushed event while the result is withheld and stdin remains open/non-piped.
+for mode in ['pipe-open', 'devnull']:
+    temp = root / ('live-flush-' + mode)
+    directory = temp / f'wvcli-{os.getuid()}'
+    directory.mkdir(parents=True, mode=0o700)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(directory / 'hub.sock'))
+    server.listen(2)
+    observed = threading.Event()
+    failures = []
+    def serve_flush():
+        try:
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                assert json.loads(connection.makefile('rb').readline()) == {'type': 'version'}
+                connection.sendall(b'{"type":"version"}\n')
+            connection, _ = server.accept()
+            with connection:
+                assert json.loads(connection.makefile('rb').readline())['live'] is True
+                connection.sendall(b'{"type":"event","data":"ready"}\n')
+                assert observed.wait(5), 'event was not flushed before final result'
+                connection.sendall(b'{"type":"result","status":"cancelled"}\n')
+        except Exception as error:
+            failures.append(error)
+        finally:
+            server.close()
+    thread = threading.Thread(target=serve_flush)
+    thread.start()
+    p = subprocess.Popen([binary, '--tab', '--url', 'https://example.com', '--slot', 'chat', '--live'],
+                         env=dict(os.environ, TMPDIR=str(temp)),
+                         stdin=subprocess.PIPE if mode == 'pipe-open' else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    import select
+    assert select.select([p.stdout], [], [], 5)[0], 'event not emitted while client waits'
+    assert json.loads(p.stdout.readline()) == {'event': 'ready'}
+    observed.set()
+    assert select.select([p.stdout], [], [], 5)[0], 'result not emitted with stdin open'
+    assert json.loads(p.stdout.readline()) == {'status': 'cancelled'}
+    p.wait(timeout=5)
+    assert p.returncode == 1 and p.stdout.read() == b''
+    if p.stdin is not None:
+        p.stdin.close()
+    thread.join(9)
+    assert not thread.is_alive() and not failures, failures
+print('PASS: live event flush before result, no-pipe stdin, exit while stdin remains open', flush=True)
 print('All hub non-GUI tests pass', flush=True)

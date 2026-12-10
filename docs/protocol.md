@@ -322,7 +322,7 @@ Any JSON-serializable object can be passed.
 
 ## Shared window socket protocol (`--tab`)
 
-Tab clients use Unix sockets instead of stdin. Each sends one UTF-8 JSON object
+Tab clients use Unix sockets. Non-live clients send one UTF-8 JSON object
 followed by a newline:
 
 ```json
@@ -345,15 +345,19 @@ Optional open fields:
   arrange may move it.
 - `display` (boolean, default false): reply with `shown` after the first page load;
   the tab has no waiting client. Load failure still returns `error`.
+- `live` (boolean, default false): requires `slot`; keeps the connection open for
+  events and updates until a final result. Cannot be combined with `display`.
 - `group` (string): stored for a new tab and returned in `list`; ignored on reopen.
   Before the first arrangement, it does not change sidebar order. After arrange,
   a new tab joins that group if it exists; waiting tabs take inbox precedence.
 
 `--display` does not require `--slot`; `--group` does not require `--display`.
-All three CLI flags require `--tab`; violations emit error JSON and exit 3 with
-`--slot requires --tab`, `--display requires --tab`, or `--group requires --tab`.
+All four CLI flags require `--tab`; violations emit error JSON and exit 3 with
+`--slot requires --tab`, `--display requires --tab`, `--live requires --tab`, or `--group requires --tab`.
+`--live` also requires `--slot` (`--live requires --slot`) and rejects `--display`
+(`--live cannot use --display`); these errors exit 3.
 
-The hub replies once, then closes the connection:
+For non-live opens, the hub replies once, then closes the connection:
 
 ```json
 {"type":"result","status":"completed","data":{"choice":"approve"}}
@@ -385,7 +389,7 @@ Display `complete()` calls are dropped and logged as
 `[ignored] <key> complete on display tab`. Completion shows
 "Sent to <session>". Each tab sends at most one final result per attachment.
 
-`complete`, `ready`, and `openExternal` are scoped to the tab. JavaScript errors
+`complete`, `ready`, `event`, and `openExternal` are scoped to the tab. JavaScript errors
 log `[js-error] <tab-key> <message> at <url>:<line>`; ready logs `[ready] <tab-key>`.
 Only the explicit document load and same-document fragment changes navigate in
 the webview. Other http(s) link clicks open externally. Other navigation is blocked.
@@ -394,7 +398,60 @@ Tab close cancels its waiting client. Last-tab close, window close, ⌘Q, SIGTER
 SIGINT or SIGHUP cancel remaining clients, finish bounded socket writes, unlink the
 socket and exit. Escape is ignored. The lock and log files remain for reuse.
 
-### Control requests: version, list, arrange and close
+### Live tabs
+
+```bash
+webview-cli --tab --url file:///tmp/chat/index.html --session demo --slot chat --live
+webview-cli hub update <id> < update.json
+```
+
+A live open includes `"live":true` and a string `slot`. Without a slot the hub
+returns `{"type":"result","status":"error","message":"live requires slot"}`;
+this uses the existing open-error envelope. A live/display combination returns
+that same envelope with message `live cannot use display`.
+
+The open socket carries newline-delimited frames in both directions. The page
+posts any JSON value to `window.webkit.messageHandlers.event.postMessage(data)`;
+the hub sends `{"type":"event","data":…}` without ending the tab. Payloads whose
+serialized UTF-8 JSON exceeds 1 MiB are dropped and logged; exactly 1 MiB is
+allowed. Events from non-live tabs are ignored. Events after opener disconnect
+are dropped with `[ignored] <key> event on detached live tab`.
+
+The live CLI immediately writes and flushes each event as `{"event":<data>}` on
+stdout, then prints the usual result envelope and exits with its usual code when
+the final result arrives. It forwards each JSON line from piped stdin as
+`{"type":"update","data":…}` on the open socket. Objects, arrays, scalars and
+null are supported. Invalid stdin JSON is logged and skipped. Closing stdin does
+not close the socket or end the tab. When stdin is not a pipe, only events are read.
+
+An attached opener may send `{"type":"update","data":…}` on its live connection.
+Malformed JSON, wrong frame types and updates missing `data` are logged and
+ignored without ending the tab. These frames receive no acknowledgement.
+Updates dispatch `new CustomEvent('webview-cli:update',{detail:data})` in the page;
+JSON serialization and parsing preserve arbitrary keys and prevent script injection.
+Updates arriving during load are held until the document finishes loading.
+No page reload or DOM mutation is performed by update delivery.
+
+A controller can send `{"type":"update","id":"<tab id>","data":…}` on a separate
+connection. The hub replies `{"type":"ok"}` when it accepts delivery to an attached
+live tab, `{"type":"error","message":"unknown id"}` for an unknown id, or
+`{"type":"error","message":"not a live tab"}` for non-live, detached or finished
+tabs. Missing `data` on an attached live tab returns `Invalid update request`.
+An acknowledgement means delivery was scheduled, not that page code processed it.
+
+`Kit.live.send(data)` wraps the event handler and is a no-op outside webview-cli.
+`Kit.live.on(fn)` calls `fn(detail)` for each update and returns an unsubscribe
+function. These methods never call `complete`. Pages must reserve `complete()`
+for a human action: an update must not submit an answer on the human's behalf.
+
+A human `complete()` sends the final result and closes the socket. Human tab close,
+forced controller close and slot reuse cancel the attachment. Opener disconnect
+marks the tab detached, cancels its timer and drops later page events. Unforced
+close of a waiting live tab is refused. Timeouts, load errors and hub shutdown
+retain the usual final-result behavior. Non-live opens retain one-request,
+one-result behavior and their existing stdout envelope.
+
+### Control requests: version, list, arrange, close and update
 
 A control connection sends one newline-terminated JSON object, receives one reply,
 then closes. Unknown fields are ignored. Unknown or invalid `type` values, a
@@ -407,7 +464,7 @@ Valid legacy open frames without `type` are still accepted.
 {"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update"]}
 ```
 
-A client using any of `--slot`, `--display`, or `--group` first sends the version
+A client using any of `--slot`, `--display`, `--live`, or `--group` first sends the version
 request on a separate connection, then opens a second connection for `open`.
 A non-version reply (including the 0.5.4 invalid-open error), malformed reply, EOF,
 or five-second read timeout emits error JSON, exits 3, and never sends `open`:
@@ -416,8 +473,7 @@ A newly started hub supports the same handshake. Clients without these flags
 send the legacy open frame directly, preserving compatibility with older hubs.
 
 This is the 0.6.0 version handshake; the feature list is fixed by that protocol.
-The control implementation handles `version`, `list`, `arrange` and `close`.
-The live-tab `update` handler is pending; the CLI already sends its frame.
+The control implementation handles `version`, `list`, `arrange`, `close` and `update`.
 Older hubs return the invalid-open error to a version request and must be
 restarted after upgrading.
 
@@ -537,7 +593,7 @@ connection, with no version preflight. Version/list send only `type`. Close send
 `type`, `ids`, and a boolean `force`. Arrange reads one JSON object from stdin,
 replaces its `type` with `arrange`, and sends it. Update accepts any one JSON value
 from stdin and sends `{"type":"update","id":"<id>","data":<stdin JSON>}`.
-Until the live-tab handler is implemented, update receives the invalid-open reply.
+Update replies with `ok` for an attached live tab or `error` for an unknown or non-live id (see Live tabs).
 
 Hub commands **never start a hub**, acquire the startup lock, or remove stale
 sockets. They resolve the same secure directory and long-path fallback as tab

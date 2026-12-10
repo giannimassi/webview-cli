@@ -9,6 +9,7 @@ struct Config {
     var tab = false
     var slot: String?
     var display = false
+    var live = false
     var group: String?
     var hub = false
     var explicitURL = false
@@ -44,6 +45,7 @@ func parseArgs() -> Config? {
         switch args[i] {
         case "--tab": config.tab = true
         case "--display": config.display = true
+        case "--live": config.live = true
         case "--slot", "--group":
             let flag = args[i]
             i += 1
@@ -125,8 +127,14 @@ func parseArgs() -> Config? {
         emitResult(status: "error", message: "--tab requires --url")
         exit(3)
     }
-    for (flag, present) in [("--slot", config.slot != nil), ("--display", config.display), ("--group", config.group != nil)] where present && !config.tab {
+    for (flag, present) in [("--slot", config.slot != nil), ("--display", config.display), ("--live", config.live), ("--group", config.group != nil)] where present && !config.tab {
         emitResult(status: "error", message: "\(flag) requires --tab"); exit(3)
+    }
+    if config.live && config.slot == nil {
+        emitResult(status: "error", message: "--live requires --slot"); exit(3)
+    }
+    if config.live && config.display {
+        emitResult(status: "error", message: "--live cannot use --display"); exit(3)
     }
     if config.hub { return config }
     if config.snapshot != nil && (config.tab || config.url.isEmpty || config.a2ui || config.markdownMode || config.folderMode || config.editorMode) {
@@ -183,7 +191,7 @@ func printUsage() {
       hub arrange       Read one arrangement JSON object from stdin
       hub close <id>... [--force]
                         Close tabs; waiting tabs require --force (cancels client)
-      hub update <id>   Send stdin JSON data (live-tab handler pending)
+      hub update <id>   Send stdin JSON data to an attached live tab
       Replies are one JSON line, unchanged. Exit 0=reply, 1=error/no hub,
       3=bad arguments, malformed reply, or older hub.
 
@@ -191,6 +199,7 @@ func printUsage() {
       --tab              Open --url in the shared tabbed window
       --session <name>   Tab session label (default: current directory basename)
       --slot <name>      Stable tab within the session; requires --tab
+      --live             Stream events and stdin JSON updates; requires --tab --slot
       --display          Return {"status":"shown"} after load; requires --tab
       --group <label>    Group for a new tab; requires --tab
       --title <title>    Window title (default: "webview-cli")
@@ -3215,6 +3224,29 @@ func hubReadFrame(_ fd: Int32) -> Data? {
     return nil
 }
 
+// Stateful framing for live streams: retain bytes after each newline, including open+update.
+final class HubFrameReader {
+    let fd: Int32
+    var pending = Data()
+    init(_ fd: Int32) { self.fd = fd }
+    func next() -> Data? {
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        while true {
+            if let newline = pending.firstIndex(of: 10) {
+                guard pending.distance(from: pending.startIndex, to: newline) <= 4 * 1024 * 1024 else { return nil }
+                let frame = Data(pending[..<newline])
+                pending.removeSubrange(...newline)
+                return frame
+            }
+            guard pending.count <= 4 * 1024 * 1024 else { return nil }
+            let n = read(fd, &buffer, buffer.count)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return nil }
+            pending.append(contentsOf: buffer.prefix(n))
+        }
+    }
+}
+
 func hubReadLine(_ fd: Int32) -> [String: Any]? {
     guard let data = hubReadFrame(fd) else { return nil }
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -3369,13 +3401,47 @@ func runHubClient(_ config: Config) -> Never {
             "width": config.hubWidth, "height": config.hubHeight]
         request["slot"] = config.slot
         if config.display { request["display"] = true }
+        if config.live { request["live"] = true }
         request["group"] = config.group
-        guard hubWrite(fd, request), let result = hubReadLine(fd), result["type"] as? String == "result",
-              let status = result["status"] as? String, let code = ["completed": 0, "shown": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
-            fail("Hub disconnected without a valid result")
+        guard hubWrite(fd, request) else { fail("Hub disconnected without a valid result") }
+        if config.live {
+            var info = stat()
+            if fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO {
+                let updateFD = dup(fd)
+                guard updateFD >= 0 else { fail("Cannot open live stdin writer") }
+                _ = fcntl(updateFD, F_SETFD, FD_CLOEXEC)
+                DispatchQueue.global().async {
+                    defer { close(updateFD) }
+                    while let line = readLine() {
+                        guard let bytes = line.data(using: .utf8),
+                              let data = try? JSONSerialization.jsonObject(with: bytes, options: [.fragmentsAllowed]) else {
+                            writeStderr("[ignored] invalid live stdin JSON"); continue
+                        }
+                        if !hubWrite(updateFD, ["type": "update", "data": data]) { return }
+                    }
+                }
+            }
         }
-        emitResult(status: status, data: result["data"], message: result["message"] as? String)
-        exit(Int32(code))
+        let reader = HubFrameReader(fd)
+        while true {
+            let bytes = config.live ? reader.next() : hubReadFrame(fd)
+            guard let bytes = bytes,
+                  let result = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
+                fail("Hub disconnected without a valid result")
+            }
+            if config.live, result["type"] as? String == "event", let data = result["data"] {
+                guard let json = try? JSONSerialization.data(withJSONObject: ["event": data]),
+                      let line = String(data: json, encoding: .utf8) else { fail("Invalid hub event") }
+                writeStdout(line)
+                continue
+            }
+            guard result["type"] as? String == "result", let status = result["status"] as? String,
+                  let code = ["completed": 0, "shown": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
+                fail("Hub disconnected without a valid result")
+            }
+            emitResult(status: status, data: result["data"], message: result["message"] as? String)
+            exit(Int32(code))
+        }
     } catch { fail(error.localizedDescription) }
 }
 
@@ -3384,6 +3450,7 @@ let webviewCLIVersion = "0.6.0"
 final class HubPeer {
     let fd: Int32
     var finished = false // main queue only; read/write workers never inspect this
+    let writes = DispatchQueue(label: "webview-cli.peer-writes")
     init(_ fd: Int32) { self.fd = fd }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
         var result: [String: Any] = ["type": "result", "status": status]
@@ -3393,16 +3460,20 @@ final class HubPeer {
     }
     func reply(_ object: [String: Any]) {
         guard !finished else { return }
-        finished = true
+        send(object, final: true)
+    }
+    func send(_ object: [String: Any], final: Bool = false) {
+        guard !finished else { return }
+        if final { finished = true }
         // Bound slow/non-reading clients without blocking AppKit. The reader owns close().
         let writeFD = dup(fd)
         guard writeFD >= 0 else { shutdown(fd, SHUT_RDWR); return }
         _ = fcntl(writeFD, F_SETFD, FD_CLOEXEC)
-        DispatchQueue.global().async {
+        writes.async {
             var limit = timeval(tv_sec: 2, tv_usec: 0)
             setsockopt(writeFD, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
-            _ = hubWrite(writeFD, object)
-            shutdown(writeFD, SHUT_RDWR)
+            let sent = hubWrite(writeFD, object)
+            if final || !sent { shutdown(writeFD, SHUT_RDWR) }
             close(writeFD)
         }
     }
@@ -3605,12 +3676,14 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var banner = ""
     var allowInitialNavigation = true
     var acceptingMessages = false
+    var pageLoaded = false
+    var pendingUpdates: [Any] = []
     init(hub: HubCoordinator, key: String, session: String, url: URL, title: String) {
         self.hub = hub; self.key = key; self.session = session; self.url = url; self.title = title
         super.init()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        for name in ["complete", "ready", "openExternal"] { config.userContentController.add(self, name: name) }
+        for name in ["complete", "ready", "openExternal", "event"] { config.userContentController.add(self, name: name) }
         config.userContentController.addUserScript(WKUserScript(source: """
         window.onerror = function(msg,url,line,col) {
           window.webkit.messageHandlers.complete.postMessage({__webview_cli_error:true,message:String(msg),url:url,line:line,col:col});
@@ -3627,12 +3700,13 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
         finish("cancelled")
         display = request["display"] as? Bool ?? false
+        live = request["live"] as? Bool ?? false
         if display { displayOpener = peer } else { self.peer = peer }
         self.url = url
         title = request["title"] as? String ?? "webview-cli"
         state = ""; banner = ""; seen = false
         status = .waiting
-        acceptingMessages = false; allowInitialNavigation = true
+        acceptingMessages = false; allowInitialNavigation = true; pageLoaded = false
         webView.stopLoading()
         // Recreate the document even on same-URL reopen, bypassing cached edited files.
         if url.isFileURL {
@@ -3647,6 +3721,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
+        pendingUpdates.removeAll()
         timer?.invalidate(); timer = nil
         if peer != nil || displayOpener != nil, let next = HubTabStatus(rawValue: status) { self.status = next }
         peer?.finish(status, data: data, message: message); peer = nil
@@ -3660,6 +3735,17 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.removeFromSuperview()
     }
+    func deliverUpdate(_ data: Any) {
+        // Stdin can send immediately after open, before the document installs listeners.
+        guard pageLoaded else { pendingUpdates.append(data); return }
+        guard let bytes = try? JSONSerialization.data(withJSONObject: data, options: [.fragmentsAllowed]),
+              let text = String(data: bytes, encoding: .utf8),
+              let literal = try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]),
+              let quoted = String(data: literal, encoding: .utf8) else { return }
+        // JSON.parse preserves keys such as __proto__ instead of treating them as JS syntax.
+        let json = "JSON.parse(\(quoted))"
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('webview-cli:update',{detail:\(json)}))", completionHandler: nil)
+    }
     func showBanner(_ text: String) {
         banner = text
         let literal = String(data: try! JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed]), encoding: .utf8)!
@@ -3672,6 +3758,14 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, acceptingMessages else { return }
         switch message.name {
+        case "event":
+            guard live else { writeStderr("[ignored] \(key) event on non-live tab"); return }
+            guard let peer = peer else { writeStderr("[ignored] \(key) event on detached live tab"); return }
+            guard let bytes = try? JSONSerialization.data(withJSONObject: message.body, options: [.fragmentsAllowed]),
+                  bytes.count <= 1024 * 1024 else {
+                writeStderr("[ignored] \(key) live event exceeds 1 MiB or is invalid JSON"); return
+            }
+            peer.send(["type": "event", "data": message.body])
         case "ready": writeStderr("[ready] \(key)")
         case "openExternal":
             if let body = message.body as? [String: Any], let str = body["url"] as? String,
@@ -3709,6 +3803,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard navigation === self.navigation else { return }
+        pageLoaded = true
+        let updates = pendingUpdates; pendingUpdates.removeAll()
+        for data in updates { deliverUpdate(data) }
         if display && status == .waiting {
             finish("shown"); status = .shown; state = "shown"; hub?.refresh()
         }
@@ -3846,16 +3943,24 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             DispatchQueue.global().async { [weak self] in
                 var limit = timeval(tv_sec: 5, tv_usec: 0)
                 setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
-                let request = hubReadLine(fd)
+                let reader = HubFrameReader(fd)
+                let request = reader.next().flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
                 DispatchQueue.main.async { self?.handle(request, peer: peer) }
                 limit.tv_sec = 0
                 setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout.size(ofValue: limit)))
-                var byte: UInt8 = 0
-                // Wait for EOF. No further client frames are valid.
-                while true {
-                    let n = read(fd, &byte, 1)
-                    if n < 0 && errno == EINTR { continue }
-                    if n <= 0 { break }
+                if request?["live"] as? Bool == true {
+                    while let frame = reader.next() {
+                        let update = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any]
+                        DispatchQueue.main.async { self?.liveUpdate(update, peer: peer) }
+                    }
+                } else {
+                    var byte: UInt8 = 0
+                    // Non-live connections still accept one request and wait for EOF.
+                    while true {
+                        let n = read(fd, &byte, 1)
+                        if n < 0 && errno == EINTR { continue }
+                        if n <= 0 { break }
+                    }
                 }
                 // Result writes use a duplicate; main owns and closes the reader descriptor.
                 DispatchQueue.main.async { self?.disconnected(peer) }
@@ -3875,6 +3980,19 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                         "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]])
         case "arrange": arrange(request, peer: peer)
         case "close": closeTabs(request, peer: peer)
+        case "update":
+            guard let id = request["id"] as? String,
+                  let tab = tabs.first(where: { hubTabID($0.key) == id }) else {
+                peer.reply(["type": "error", "message": "unknown id"]); return
+            }
+            guard tab.live, tab.peer != nil, tab.status == .waiting else {
+                peer.reply(["type": "error", "message": "not a live tab"]); return
+            }
+            guard let data = request["data"] else {
+                peer.reply(["type": "error", "message": "Invalid update request"]); return
+            }
+            tab.deliverUpdate(data)
+            peer.reply(["type": "ok"])
         case "list":
             let date = ISO8601DateFormatter()
             date.timeZone = TimeZone(secondsFromGMT: 0)
@@ -3888,6 +4006,14 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             peer.reply(["type": "tabs", "selected": selected.map { hubTabID($0.key) } as Any? ?? NSNull(), "tabs": items])
         default: peer.finish("error", message: "Invalid open request")
         }
+    }
+    func liveUpdate(_ request: [String: Any]?, peer: HubPeer) {
+        guard !peer.finished else { return }
+        guard let request = request, request["type"] as? String == "update", let data = request["data"] else {
+            writeStderr("[ignored] malformed live update"); return
+        }
+        guard let tab = tabs.first(where: { $0.live && $0.peer === peer }) else { return }
+        tab.deliverUpdate(data)
     }
     func closeTabs(_ request: [String: Any], peer: HubPeer) {
         guard let ids = request["ids"] as? [String] else {
@@ -3961,6 +4087,9 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         }
     }
     func openTab(_ request: [String: Any]?, peer: HubPeer) {
+        if request?["live"] as? Bool == true, !(request?["slot"] is String) {
+            peer.finish("error", message: "live requires slot"); return
+        }
         guard !stopping, let request = request,
               let session = request["session"] as? String, let value = request["url"] as? String,
               let url = hubURL(value), let key = request["key"] as? String,
@@ -3969,6 +4098,9 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
               request["title"] is String,
               let timeout = request["timeout"] as? Int, timeout >= 0 else {
             peer.finish("error", message: "Invalid open request"); return
+        }
+        if request["live"] as? Bool == true {
+            guard request["display"] as? Bool != true else { peer.finish("error", message: "live cannot use display"); return }
         }
         let fresh = window == nil
         if fresh { createWindow(request) }
@@ -4016,6 +4148,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         for tab in tabs where tab.displayOpener === peer { tab.displayOpener = nil }
         for tab in tabs where tab.peer === peer {
             tab.peer = nil; tab.timer?.invalidate(); tab.timer = nil
+            tab.pendingUpdates.removeAll()
             tab.state = "⌁ detached"; tab.status = .detached
             tab.showBanner("This session is no longer listening: choices here will not be sent.")
         }

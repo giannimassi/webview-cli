@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import select
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,113 @@ def main():
         for name, frame in (("unknown type", {"type": "bogus"}), ("missing type invalid open", {}),
                             ("invalid open", {"type": "open"}), ("non-string type", {"type": 7})):
             case(name, lambda frame=frame: equal(request(frame), invalid))
+
+        def live_case():
+            live_page = root / "live.html"
+            live_page.write_text("""<!doctype html><meta charset=utf-8><button id=end>Finish</button><script>
+window.addEventListener('webview-cli:update', e => {
+  window.webkit.messageHandlers.event.postMessage({echo:e.detail});
+});
+document.getElementById('end').onclick=()=>window.webkit.messageHandlers.complete.postMessage({done:true});
+window.addEventListener('load',()=>window.webkit.messageHandlers.event.postMessage({hello:1}));
+</script>""")
+            proc = subprocess.Popen([binary, "--tab", "--url", live_page.as_uri(), "--session", "live",
+                                     "--slot", "chat", "--live"], env=env, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=log, bufsize=0)
+            clients.append(proc)
+            def line():
+                assert select.select([proc.stdout], [], [], 8)[0], "live stdout timed out"
+                data = proc.stdout.readline()
+                assert data, "live stdout EOF"
+                return json.loads(data)
+            equal(line(), {"event": {"hello": 1}})
+            live_tab = next(t for t in tabs()["tabs"] if t["session"] == "live")
+            update = subprocess.run([binary, "hub", "update", live_tab["id"]], input='{"x":1}',
+                                    text=True, capture_output=True, env=env, timeout=8)
+            equal(update.returncode, 0)
+            equal(json.loads(update.stdout), {"type": "ok"})
+            equal(line(), {"event": {"echo": {"x": 1}}})
+            proc.stdin.write(b'null\n["stdin",true]\n')
+            proc.stdin.flush()
+            equal(line(), {"event": {"echo": None}})
+            equal(line(), {"event": {"echo": ["stdin", True]}})
+            proc.stdin.close()  # stdin EOF must leave the live connection attached.
+            equal(request({"type": "update", "id": live_tab["id"], "data": 17}), {"type": "ok"})
+            equal(line(), {"event": {"echo": 17}})
+            normal = next(t for t in tabs()["tabs"] if t["session"] == "alpha")
+            equal(request({"type": "update", "id": normal["id"], "data": {}}),
+                  {"type": "error", "message": "not a live tab"})
+            equal(request({"type": "update", "id": "missing", "data": None}),
+                  {"type": "error", "message": "unknown id"})
+            equal(request({"type": "close", "ids": [live_tab["id"]]}),
+                  {"type": "closed", "closed": [], "refused": [live_tab["id"]], "unknown": []})
+            equal(request({"type": "close", "ids": [live_tab["id"]], "force": True}),
+                  {"type": "closed", "closed": [live_tab["id"]], "refused": [], "unknown": []})
+            equal(line(), {"status": "cancelled"})
+            proc.wait(timeout=8)
+            equal(proc.returncode, 1)
+            equal(proc.stdout.read(), b"")
+        case("live CLI hello, controller and stdin updates, EOF, refusal and forced close", live_case)
+
+        def live_edge_case():
+            edge_page = root / "live-edge.html"
+            edge_page.write_text("""<!doctype html><script>
+window.addEventListener('load',()=>{
+  const send=data=>window.webkit.messageHandlers.event.postMessage(data);
+  send('a'.repeat(1048574)); // serialized string is exactly 1 MiB
+  send('a'.repeat(1048575)); // oversized: must be dropped
+  send({afterCap:true});
+});
+window.addEventListener('webview-cli:update',e=>{
+  window.webkit.messageHandlers.event.postMessage({echo:e.detail});
+  if(e.detail && e.detail.detachSoon)setTimeout(()=>window.webkit.messageHandlers.event.postMessage({late:true}),500);
+});
+</script>""")
+            frame = {"type": "open", "url": edge_page.as_uri(), "session": "live-edge", "title": "Live edge",
+                     "slot": "chat", "key": "live-edge\0slot:chat", "timeout": 0, "live": True}
+            missing_slot = dict(frame, key="live-edge\0" + edge_page.as_uri())
+            del missing_slot["slot"]
+            equal(request(missing_slot), {"type": "result", "status": "error", "message": "live requires slot"})
+            conn = connect(frame)
+            # Updates coalesced with the initial open must survive document startup.
+            conn.sendall(b'{"type":"update","data":{"early":true}}\n')
+            stream = conn.makefile('rb')
+            def event():
+                return json.loads(stream.readline())
+            equal(event(), {"type": "event", "data": 'a' * 1048574})
+            equal(event(), {"type": "event", "data": {"afterCap": True}})
+            equal(event(), {"type": "event", "data": {"echo": {"early": True}}})
+            conn.sendall(b'bad json\n{"type":"complete","data":{}}\n{"type":"update"}\n' +
+                         (json.dumps({"type": "update", "data": {"safe": 'quoted " text'}}) + '\n').encode())
+            equal(event(), {"type": "event", "data": {"echo": {"safe": 'quoted " text'}}})
+            tab = next(t for t in tabs()["tabs"] if t["session"] == "live-edge")
+            # Reopen cancels the old attachment and resets live mode on a non-live reopen.
+            replacement = connect(dict(frame, live=False, url=url))
+            equal(event(), {"type": "result", "status": "cancelled"})
+            equal(stream.read(), b"")
+            stream.close()
+            conn.close()
+            equal(request({"type": "update", "id": tab["id"], "data": {}}),
+                  {"type": "error", "message": "not a live tab"})
+            # Reattach live, then disconnect: detached tabs refuse controller updates.
+            attached = connect(frame)
+            equal(read_reply(replacement), {"type": "result", "status": "cancelled"})
+            attached_stream = attached.makefile('rb')
+            equal(json.loads(attached_stream.readline())["type"], "event")
+            equal(json.loads(attached_stream.readline()), {"type": "event", "data": {"afterCap": True}})
+            tricky = {"detachSoon": True, "__proto__": {"keep": True}, "text": "quote \" slash \\ newline\n日本語"}
+            equal(request({"type": "update", "id": tab["id"], "data": tricky}), {"type": "ok"})
+            equal(json.loads(attached_stream.readline()), {"type": "event", "data": {"echo": tricky}})
+            attached_stream.close()
+            attached.close()
+            until(lambda: any(t["id"] == tab["id"] and t["state"] == "detached" for t in tabs()["tabs"]))
+            equal(request({"type": "update", "id": tab["id"], "data": {}}),
+                  {"type": "error", "message": "not a live tab"})
+            until(lambda: "event on detached live tab" in (root / "process.log").read_text())
+            assert "live event exceeds 1 MiB" in (root / "process.log").read_text()
+            assert "malformed live update" in (root / "process.log").read_text()
+            request({"type": "close", "ids": [tab["id"]], "force": True})
+        case("live payload boundary, malformed updates, slot reuse and detachment", live_edge_case)
 
         def legacy_case():
             frame = {"url": url + "#legacy", "session": "beta", "title": "Legacy",

@@ -304,6 +304,11 @@
     });
   };
   Kit.ready = () => post('ready',{});
+  // Live exchanges never complete the page; only a human action should do that.
+  Kit.live={
+    send(data){post('event',data);},
+    on(fn){const listener=e=>fn(e.detail);window.addEventListener('webview-cli:update',listener);return ()=>window.removeEventListener('webview-cli:update',listener);}
+  };
   window.Kit=Kit;
 
   /* Only same-page anchors and HTTP(S) navigation are permitted. */

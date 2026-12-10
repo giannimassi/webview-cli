@@ -10,7 +10,7 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','live','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
@@ -33,7 +33,7 @@ async function load(bridge) {
     url:new URL('gallery.html',root).href,runScripts:'dangerously',resources:new OfflineResources(),virtualConsole:vc,
     beforeParse(w){
       w.ResizeObserver=class {observe(){} disconnect(){}};
-      if(bridge)w.webkit={messageHandlers:Object.fromEntries(['ready','complete','openExternal'].map(name=>[name,{postMessage:body=>messages.push({name,body})}]))};
+      if(bridge)w.webkit={messageHandlers:Object.fromEntries(['ready','complete','openExternal','event'].map(name=>[name,{postMessage:body=>messages.push({name,body})}]))};
       w.addEventListener('error',e=>errors.push(e.error || e.message));
     }
   });
@@ -52,10 +52,27 @@ for(const bridge of [false,true]){
   const {dom,w,d,errors,warnings,messages}=await load(bridge), K=w.Kit;
   check(errors.length===0,`gallery has no errors (${bridge?'webview':'browser'}): ${errors}`);
   assert.deepEqual(Object.keys(K).sort(),expected.slice().sort()); checks++;
-  for(const name of expected.filter(n=>n!=='ready'))check(d.querySelector(`[data-component="${name}"]`).innerHTML.trim().length>0,`${name} renders`);
+  for(const name of expected.filter(n=>!['ready','live'].includes(n)))check(d.querySelector(`[data-component="${name}"]`).innerHTML.trim().length>0,`${name} renders`);
   check(warnings.length===0,'gallery has no undefined glossary terms');
   check(K.ready()===bridge,'ready returns bridge availability');
   if(bridge)check(messages.some(m=>m.name==='ready'),'ready bridge message');
+
+  const completedBefore=messages.filter(m=>m.name==='complete').length;
+  const received=[];
+  const unsubscribe=K.live.on(data=>received.push(plain(data)));
+  for(const detail of [{x:1},null,['日本語'],true,17,'text']) {
+    w.dispatchEvent(new w.CustomEvent('webview-cli:update',{detail}));
+    assert.deepEqual(received.at(-1),detail);checks++;
+    K.live.send(detail);
+    if(bridge)assert.deepEqual(plain(messages.at(-1)),{name:'event',body:detail});
+  }
+  unsubscribe();
+  w.dispatchEvent(new w.CustomEvent('webview-cli:update',{detail:'ignored'}));
+  check(received.length===6,'live unsubscribe');
+  check(messages.filter(m=>m.name==='complete').length===completedBefore,'live never completes');
+  d.getElementById('live-send').click();
+  if(bridge)assert.deepEqual(plain(messages.at(-1)),{name:'event',body:{ping:1}});
+  check(d.getElementById('live-output').textContent==='"ignored"','gallery displays live update');
 
   // Text and attribute injection across all renderers; html is the explicit opt-in.
   const evil='<script>window.pwned=1</script><img src=x onerror="window.pwned=1">';
