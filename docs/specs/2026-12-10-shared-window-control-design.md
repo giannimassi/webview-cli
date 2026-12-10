@@ -27,7 +27,7 @@ as its result. That works well for one agent at a time. With many agents it brea
 - A controller can **list** the tabs and their state.
 - A controller can **arrange** the sidebar: order, named groups, pinned tabs.
 - A controller can **close** finished tabs, and cannot close a waiting one by accident.
-- An opener can **reuse one tab** across pages by giving it a stable id.
+- An opener can **reuse one tab** across pages by giving it a stable slot name.
 - An opener can open a **display-only** tab that returns at once and never shows the detached banner.
 - The human can **drag** tabs in the sidebar, and a controller respects that.
 - Everything is **backwards compatible**: 0.5.x clients and callers keep working unchanged.
@@ -55,8 +55,17 @@ These would make the feature a failure even if it worked:
 The socket protocol stays one JSON frame per connection, one reply, then close
 (see `docs/protocol.md` › "Shared window socket protocol"). The hub dispatches on `type`.
 Unknown fields are ignored. An older hub answers any non-`open` frame with
-`{"type":"result","status":"error","message":"Invalid open request"}`; the new client turns that
-into "the shared window is running an older webview-cli; close it and retry".
+`{"type":"result","status":"error","message":"Invalid open request"}`.
+
+### Version check
+
+An older hub silently ignores fields it doesn't know. A `display` open would then wait forever on
+an old hub. So a client that sends any new field first sends `{"type":"version"}` on its own
+connection. A new hub replies `{"type":"version","version":"0.6.0","features":["slot","display","group","list","arrange","close"]}`.
+An older hub replies with the "Invalid open request" error, and the client exits 3 with
+"the shared window is running an older webview-cli; close the window once and retry". The hub is a
+long-lived process, so after an upgrade the old hub keeps serving until its window is closed.
+`webview-cli hub version` exposes the same check to scripts.
 
 ### Tab ids
 
@@ -67,12 +76,12 @@ target tabs (`arrange`, `close`) take ids, so callers never handle the NUL-separ
 
 ```json
 {"type":"open","url":"file:///tmp/q/index.html","title":"Deploy?","session":"payments","timeout":0,
- "key":"payments\u0000tab:main","tab":"main","display":false,"group":"Needs you"}
+ "key":"payments\u0000slot:main","slot":"main","display":false,"group":"Needs you"}
 ```
 
 | Field | Effect |
 |---|---|
-| `tab` | Stable tab id within the session. The key becomes `session NUL "tab:" + tab` instead of `session NUL url`. Reopening the same `tab` with a different URL replaces the page in place, keeping the tab's sidebar position. Validated like today's key. |
+| `slot` | A stable name for the tab within the session. The key becomes `session NUL "slot:" + slot` instead of `session NUL url`. Reopening the same slot with a different URL replaces the page in place. Validated like today's key. (A slot is chosen by the opener; a tab's `id`, below, is assigned by the hub. They are different things.) |
 | `display` | `true` makes the tab display-only. The hub replies `{"type":"result","status":"shown"}` once the page has loaded, and the client exits 0 with `{"status":"shown"}`. A display tab has no waiting client: it never shows the detached banner, and `complete()` from its page is logged and ignored. |
 | `group` | Group to place a new tab in, if that group exists. Ignored for an existing tab. |
 
@@ -89,7 +98,7 @@ Reply:
 
 ```json
 {"type":"tabs","selected":"3f2a…","tabs":[
-  {"id":"3f2a…","session":"payments","tab":"main","url":"file:///tmp/q/index.html","title":"Deploy?",
+  {"id":"3f2a…","session":"payments","slot":"main","url":"file:///tmp/q/index.html","title":"Deploy?",
    "group":"Needs you","pinned":false,"state":"waiting","seen":false,"display":false,
    "movedByUser":false,"openedAt":"2026-12-10T12:05:00Z","updatedAt":"2026-12-10T12:05:00Z"}
 ]}
@@ -97,15 +106,17 @@ Reply:
 
 - `state`: `waiting` (a client is attached and no result yet), `completed`, `timeout`, `detached`,
   `shown` (display tab), `error`.
-- `seen`: the tab has been shown in the content area since its last open. It is today's
-  `unread` flag, inverted.
+- `seen`: since its last open, the tab has been the selected tab while the window was key and
+  visible (not minimised, not hidden). Today's `unread` flag is cleared on any selection, even
+  with the window behind other apps; `seen` is stricter on purpose, because a controller closes
+  seen tabs.
 - `movedByUser`: the human dragged the tab since its last open (see "Dragging").
 - Tabs are listed in sidebar order.
 
 ### `arrange`
 
 ```json
-{"type":"arrange","pinned":["a1…"],"inbox":"Needs you","groups":[
+{"type":"arrange","pinned":["a1…"],"inbox":"Needs you","notes":{"9c0d…":"PR merged elsewhere; likely stale"},"groups":[
   {"label":"Needs you","ids":["3f2a…","9c0d…"]},
   {"label":"Waiting on others","ids":["77e1…"]}
 ]}
@@ -114,9 +125,13 @@ Reply:
 - Pinned tabs come first, in the given order, above every group. ⌘1 selects the first pinned tab.
 - Groups follow, in the given order, each under a non-selectable header row with its label.
 - Tabs not named in the frame keep their relative order in a trailing group with no header.
-- `inbox` names the group that **new tabs** land in, at its top, until the next `arrange`. This
-  keeps a fresh question visible right away without waiting for the controller. With no `inbox`
-  (and always before the first `arrange`), new tabs are appended at the bottom, as today.
+- `inbox` names the group that **new waiting tabs** land in, at its top, until the next `arrange`.
+  That covers a new tab and a reopen that attaches a new waiting client (a slot asking its next
+  question), unless the human dragged that tab. This keeps a fresh question visible right away
+  without waiting for the controller. With no `inbox` (and always before the first `arrange`),
+  new tabs are appended at the bottom and reopens stay in place, as today.
+- `notes` sets a short line per tab, shown in the sidebar row under the title in place of the
+  session name. Notes are cleared by the next `arrange` that omits them.
 - A tab with `movedByUser: true` keeps the position the human gave it. `arrange` leaves it there
   until that tab is next opened.
 - Reply: `{"type":"ok"}`, or `{"type":"error","message":…}` for unknown ids (the frame is
@@ -148,14 +163,15 @@ around that tab.
 Client flags (with `--tab`):
 
 ```bash
-webview-cli --url file:///tmp/q/index.html --tab --session payments --tab-id main
-webview-cli --url file:///tmp/progress.html --tab --session payments --tab-id main --display
+webview-cli --url file:///tmp/q/index.html --tab --session payments --slot main
+webview-cli --url file:///tmp/progress.html --tab --session payments --slot main --display
 webview-cli --url file:///tmp/q/index.html --tab --session payments --group "Needs you"
 ```
 
 Controller subcommands, each one frame and one reply:
 
 ```bash
+webview-cli hub version                  # JSON reply on stdout
 webview-cli hub list                     # JSON reply on stdout
 webview-cli hub arrange < arrangement.json
 webview-cli hub close <id>... [--force]
@@ -182,10 +198,14 @@ so the human's click remains the only path to a `completed` result.
 
 - Protocol: each frame type, unknown ids, a `force`-less close of a waiting tab (refused), a forced
   close (client gets `cancelled`), an older-hub reply.
-- `tab` reuse: reopen with a new URL keeps position and cancels the old waiting client.
+- `slot` reuse: reopen with a new URL cancels the old waiting client; a waiting reopen moves to
+  the `inbox` group's top once arranged, and stays in place before that.
+- Version check: a new client against a 0.5.4 hub exits 3 with the restart message, and never
+  sends `display` to it.
+- `seen`: selecting a tab while the window is hidden or minimised leaves it unseen.
 - `display`: the client returns `shown` and exits 0 after load; the opener exiting adds no banner;
   `complete()` from the page is ignored.
-- `arrange`: pinned first, group headers, unnamed tabs trailing, `inbox` placement of a new tab,
+- `arrange`: pinned first, group headers, unnamed tabs trailing, `notes` shown and cleared, `inbox` placement of a new tab,
   `movedByUser` tabs left in place.
 - Regression: a session that never sends the new frames sees 0.5.4 behaviour (open order, reload in
   place, detached banner on EOF, close cancels).
