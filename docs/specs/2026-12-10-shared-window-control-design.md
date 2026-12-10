@@ -30,14 +30,14 @@ as its result. That works well for one agent at a time. With many agents it brea
 - An opener can **reuse one tab** across pages by giving it a stable slot name.
 - An opener can open a **display-only** tab that returns at once and never shows the detached banner.
 - The human can **drag** tabs in the sidebar, and a controller respects that.
+- An opener can keep a **live tab**: the page sends events out without ending the tab, and the
+  opener pushes updates into the open page, so the UI stays up while the opener responds.
 - Everything is **backwards compatible**: 0.5.x clients and callers keep working unchanged.
 
 ## Non-goals
 
 - **No ranking logic.** The hub doesn't decide what matters. A controller does, outside the hub.
 - **No AI, no agent integration.** The hub knows nothing about which agent runtime opened a tab.
-- **No live page yet.** Pushing updates into an open page, and sending page events out without
-  ending the tab's result, is a separate design (see "Deferred").
 - **Same machine only.** The socket stays per-user and local.
 
 ## Anti-goals
@@ -61,7 +61,7 @@ Unknown fields are ignored. An older hub answers any non-`open` frame with
 
 An older hub silently ignores fields it doesn't know. A `display` open would then wait forever on
 an old hub. So a client that sends any new field first sends `{"type":"version"}` on its own
-connection. A new hub replies `{"type":"version","version":"0.6.0","features":["slot","display","group","list","arrange","close"]}`.
+connection. A new hub replies `{"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update"]}`.
 An older hub replies with the "Invalid open request" error, and the client exits 3 with
 "the shared window is running an older webview-cli; close the window once and retry". The hub is a
 long-lived process, so after an upgrade the old hub keeps serving until its window is closed.
@@ -151,6 +151,62 @@ An `arrange` replaces the previous arrangement as a whole. Groups with no tabs s
 - Reply: `{"type":"closed","closed":[…],"refused":[…],"unknown":[…]}`.
 - Closing the last tab stops the hub, as today.
 
+## Live tabs
+
+A live tab stays up across many exchanges. The page sends events out, the opener answers by
+pushing updates in, and nothing reloads. A chat page is the motivating case.
+
+### Opening
+
+`open` with `"live": true` (needs a `slot`). The hub keeps the opener's connection open after the
+page loads instead of waiting for one result, and the connection carries newline-delimited JSON
+frames both ways until the tab ends.
+
+### Page → opener: events
+
+The page calls `window.webkit.messageHandlers.event.postMessage(data)` (the kit wraps it as
+`Kit.live.send(data)`). The hub forwards `{"type":"event","data":…}` on the opener's connection.
+Events never finish the tab. `complete()` still works and ends the tab as today, with a final
+`result` frame. Events are capped at 1 MiB each.
+
+### Opener → page: updates
+
+Two equivalent paths, so both a long-running process and a one-shot script can update a page:
+
+- On the open connection: the opener writes `{"type":"update","data":…}` frames.
+- From anywhere (same user): a new connection sends `{"type":"update","id":"<tab id>","data":…}`
+  (`webview-cli hub update <id> < data.json`). The hub refuses updates for tabs that aren't live.
+
+The hub delivers `data` to the page by dispatching a `webview-cli:update` DOM event whose `detail`
+is `data` (the kit wraps it as `Kit.live.on(fn)`). The page decides what to render. The hub
+never touches the page's DOM itself.
+
+### Ending
+
+- `complete()` from the page: final `result` frame, connection closes.
+- The opener closes its connection: the tab is marked detached as today, and later events are
+  dropped and logged.
+- The human closes the tab: final `{"type":"result","status":"cancelled"}`.
+- A reopen of the same slot ends the old connection with `cancelled`, as today.
+
+### CLI
+
+```bash
+webview-cli --url file:///tmp/chat/index.html --tab --session ops --slot chat --live \
+  > events.jsonl          # one JSON event per line on stdout; stdin lines are sent as updates
+webview-cli hub update <id> < update.json
+```
+
+With `--live`, the client prints each event as one JSON line on stdout as it arrives, sends each
+stdin line as an update, and exits with the final result's status and exit code. If stdin is
+closed or not a pipe, it only prints events; updates then come through `hub update`.
+
+### Anti-goal check
+
+An update only hands data to the page's own script. It can't submit a result for the page. A
+page that calls `complete()` in response to an update would let the opener answer for the human,
+so pages must only call `complete()` from a human action; the kit's `Kit.live` never completes.
+
 ## Dragging
 
 The sidebar accepts drag-to-reorder. A drop moves the tab, sets its `movedByUser`, and
@@ -203,6 +259,9 @@ so the human's click remains the only path to a `completed` result.
 - Version check: a new client against a 0.5.4 hub exits 3 with the restart message, and never
   sends `display` to it.
 - `seen`: selecting a tab while the window is hidden or minimised leaves it unseen.
+- Live: events reach stdout without ending the tab; stdin and `hub update` frames reach the page as
+  `webview-cli:update`; `hub update` on a non-live tab is refused; closing the tab ends the client
+  with `cancelled`; opener EOF detaches.
 - `display`: the client returns `shown` and exits 0 after load; the opener exiting adds no banner;
   `complete()` from the page is ignored.
 - `arrange`: pinned first, group headers, unnamed tabs trailing, `notes` shown and cleared, `inbox` placement of a new tab,
@@ -212,7 +271,5 @@ so the human's click remains the only path to a `completed` result.
 
 ## Deferred
 
-- **Live page:** page events out without ending the result, and updates pushed into an open page.
-  Until then, a controller that needs a conversational page reopens it in place after each submit.
 - **A bottom dock** in the window for a controller's own page.
 - **Cross-machine** windows.
