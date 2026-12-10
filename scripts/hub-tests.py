@@ -41,6 +41,23 @@ p = run(['--url', 'https://example.com', '--session', 'x'])
 assert p.returncode == 3 and json.loads(p.stdout) == {'status': 'error', 'message': '--session requires --tab'}, p
 print('PASS: tab mode validation, supported URL schemes, help (no GUI)', flush=True)
 
+# Empty names must fail locally, without even a version/open connection.
+temp = root / 'empty-names'
+directory = temp / f'wvcli-{os.getuid()}'
+directory.mkdir(parents=True, mode=0o700)
+with socket.socket(socket.AF_UNIX) as server:
+    server.bind(str(directory / 'hub.sock'))
+    server.listen(2)
+    for flag in ['--slot', '--group']:
+        p = run(['--tab', '--url', 'https://example.com', flag, ''],
+                dict(os.environ, TMPDIR=str(temp)))
+        assert p.returncode == 3, (flag, p)
+        assert json.loads(p.stdout) == {'status': 'error', 'message': flag + ' requires a non-empty value'}, p
+        assert 'Usage:' in p.stderr, p
+    import select
+    assert not select.select([server], [], [], 0.2)[0], 'empty name contacted hub'
+print('PASS: empty slot/group rejected with JSON and usage before any hub connection', flush=True)
+
 # Per-case TMPDIR means tests cannot connect to the user's hub or spawn a real one.
 cases = [
     ('completed', {'type': 'result', 'status': 'completed', 'data': {'choice': '✓', 'list': [1, None]}}, 0),
@@ -362,7 +379,7 @@ for index, final in enumerate(['cancelled', 'completed', 'timeout', 'error']):
 print('PASS: live validation, coalesced/fragmented events, scalar/null updates, malformed stdin, final exits', flush=True)
 
 # Observe a flushed event while the result is withheld and stdin remains open/non-piped.
-for mode in ['pipe-open', 'devnull']:
+for mode in ['pipe-open', 'devnull', 'closed']:
     temp = root / ('live-flush-' + mode)
     directory = temp / f'wvcli-{os.getuid()}'
     directory.mkdir(parents=True, mode=0o700)
@@ -383,6 +400,13 @@ for mode in ['pipe-open', 'devnull']:
                 assert json.loads(connection.makefile('rb').readline())['live'] is True
                 connection.sendall(b'{"type":"event","data":"ready"}\n')
                 assert observed.wait(5), 'event was not flushed before final result'
+                connection.settimeout(0.3)
+                try:
+                    unexpected = connection.recv(1)
+                except socket.timeout:
+                    pass
+                else:
+                    raise AssertionError(('event echoed or client detached', unexpected))
                 connection.sendall(b'{"type":"result","status":"cancelled"}\n')
         except Exception as error:
             failures.append(error)
@@ -393,6 +417,7 @@ for mode in ['pipe-open', 'devnull']:
     p = subprocess.Popen([binary, '--tab', '--url', 'https://example.com', '--slot', 'chat', '--live'],
                          env=dict(os.environ, TMPDIR=str(temp)),
                          stdin=subprocess.PIPE if mode == 'pipe-open' else subprocess.DEVNULL,
+                         preexec_fn=(lambda: os.close(0)) if mode == 'closed' else None,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     import select
     assert select.select([p.stdout], [], [], 5)[0], 'event not emitted while client waits'
@@ -406,7 +431,7 @@ for mode in ['pipe-open', 'devnull']:
         p.stdin.close()
     thread.join(9)
     assert not thread.is_alive() and not failures, failures
-print('PASS: live event flush before result, no-pipe stdin, exit while stdin remains open', flush=True)
+print('PASS: live event flush before result, closed/devnull/open stdin, no event echoes, final exit', flush=True)
 # Non-terminal stdin includes regular files and Node-style socket pipes.
 for mode in ['file', 'socket', 'tty']:
     master = slave = None

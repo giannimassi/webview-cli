@@ -356,6 +356,10 @@ All four CLI flags require `--tab`; violations emit error JSON and exit 3 with
 `--slot requires --tab`, `--display requires --tab`, `--live requires --tab`, or `--group requires --tab`.
 `--live` also requires `--slot` (`--live requires --slot`) and rejects `--display`
 (`--live cannot use --display`); these errors exit 3.
+Empty `--slot` or `--group` values emit error JSON, print usage on stderr, and exit 3
+before connecting to the hub. A raw open with an empty `slot` receives
+`{"type":"result","status":"error","message":"Invalid open request"}`;
+an empty `group` is treated as absent.
 
 For non-live opens, the hub replies once, then closes the connection:
 
@@ -379,10 +383,15 @@ triggers detached startup and connection retries every 100 ms for up to five sec
 The hub uses `posix_spawn` with SETSID, `/dev/null` stdin and stdout/stderr appended
 to `hub.log`. Concurrent startup losers exit quietly. Socket descriptors close
 on exec, and socket writes suppress SIGPIPE.
+At startup in every client mode, closed standard descriptors (0, 1, 2) are opened
+onto `/dev/null` read/write before any socket is created.
 
 An open for an existing key cancels the previous waiting client, reloads the URL,
 resets the timeout, and attaches the new client. Completed and timed-out tabs stay
-open. Client EOF makes a waiting tab detached, cancels its timer and injects a
+open. Replacing an existing tab that is display-only after the open plays no sound
+and requests no Dock attention; unseen/unread handling is unchanged. New tabs and
+non-display reopens keep their usual notifications.
+Client EOF makes a waiting tab detached, cancels its timer and injects a
 warning banner; later submissions are ignored and logged. Display opener EOF never
 marks the tab detached or injects that banner, including before load finishes.
 Display `complete()` calls are dropped and logged as

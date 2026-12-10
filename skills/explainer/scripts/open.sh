@@ -26,13 +26,13 @@ if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
   args+=(--tab --session "$session"); [ -n "$title" ] && args+=(--title "$title")   # else the hub shows the page <title>
   # Probe only for explicit opt-ins. Exit 1 with no hub still proves 0.6+ support;
   # an older binary's usage failure or an older running hub must ignore the vars.
-  if [ "${EXPLAINER_SLOT+x}" = x ] || [ "${EXPLAINER_DISPLAY:-}" = 1 ] || [ "${EXPLAINER_GROUP+x}" = x ]; then
+  if [ "${EXPLAINER_SLOT:+x}" = x ] || { [ "${EXPLAINER_DISPLAY:+x}" = x ] && [ "$EXPLAINER_DISPLAY" = 1 ]; } || [ "${EXPLAINER_GROUP:+x}" = x ]; then
     version_reply="$(webview-cli hub version 2>&1)"
     version_rc=$?
     if [ "$version_rc" = 0 ] || { [ "$version_rc" = 1 ] && [[ "$version_reply" == *"no shared window is open"* ]]; }; then
-      if [ "${EXPLAINER_SLOT+x}" = x ]; then args+=(--slot "$EXPLAINER_SLOT"); fi
+      if [ "${EXPLAINER_SLOT:+x}" = x ]; then args+=(--slot "$EXPLAINER_SLOT"); fi
       if [ "${EXPLAINER_DISPLAY:-}" = 1 ]; then args+=(--display); fi
-      if [ "${EXPLAINER_GROUP+x}" = x ]; then args+=(--group "$EXPLAINER_GROUP"); fi
+      if [ "${EXPLAINER_GROUP:+x}" = x ]; then args+=(--group "$EXPLAINER_GROUP"); fi
     else
       echo "webview-cli: ignored EXPLAINER_SLOT/EXPLAINER_DISPLAY/EXPLAINER_GROUP (requires a 0.6+ shared window hub)" >&2
     fi

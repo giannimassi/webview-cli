@@ -236,7 +236,7 @@ webview-cli hub close <id>... [--force]
 `hub` subcommands never start the hub: with no hub running, `list` prints `{"type":"tabs","tabs":[]}`
 and `arrange`/`close` exit 1 with "no shared window is open".
 
-Exit codes for `hub`: 0 on a reply, 1 on no hub, 3 on a malformed reply or an older hub.
+Exit codes for `hub`: 0 on a non-error reply, 1 on a {"type":"error"} reply or no hub, 3 on a malformed reply or an older hub.
 
 ## Security
 

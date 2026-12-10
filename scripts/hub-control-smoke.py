@@ -556,10 +556,11 @@ setTimeout(() => {
         case("hub list CLI equals raw list reply", cli_list_case)
 
         def invalid_slot_case():
-            for slot, key in [("main", "invalid\0" + url), (7, "invalid\0" + url)]:
+            for slot, key in [("main", "invalid\0" + url), (7, "invalid\0" + url),
+                              ("", "invalid\0slot:")]:
                 equal(request({"type": "open", "url": url, "title": "Invalid", "session": "invalid",
                                "key": key, "slot": slot, "timeout": 0}), invalid)
-        case("slot key and type validation", invalid_slot_case)
+        case("slot key, type and empty value validation", invalid_slot_case)
 
         def batch_last_close_case():
             ids = [t["id"] for t in tabs()["tabs"]]

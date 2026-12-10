@@ -52,6 +52,10 @@ func parseArgs() -> Config? {
             guard i < args.count, !args[i].hasPrefix("--") else {
                 emitResult(status: "error", message: "\(flag) requires a value"); exit(3)
             }
+            guard !args[i].isEmpty else {
+                emitResult(status: "error", message: "\(flag) requires a non-empty value")
+                printUsage(); exit(3)
+            }
             if flag == "--slot" { config.slot = args[i] } else { config.group = args[i] }
         case "--hub": config.hub = true
         case "--session":
@@ -198,10 +202,11 @@ func printUsage() {
     Options:
       --tab              Open --url in the shared tabbed window
       --session <name>   Tab session label (default: current directory basename)
-      --slot <name>      Stable tab within the session; requires --tab
+      --slot <name>      Non-empty stable tab name within the session; requires --tab
       --live             Stream events and stdin JSON updates; requires --tab --slot
       --display          Return {"status":"shown"} after load; requires --tab
-      --group <label>    Group for a new tab; requires --tab
+                         Replacing an existing tab in display mode is silent (no Dock bounce)
+      --group <label>    Non-empty group for a new tab; requires --tab
       --title <title>    Window title (default: "webview-cli")
       --width <px>       Window width (default: 1024)
       --height <px>      Window height (default: 768)
@@ -4108,7 +4113,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         guard !stopping, let request = request,
               let session = request["session"] as? String, let value = request["url"] as? String,
               let url = hubURL(value), let key = request["key"] as? String,
-              request["slot"] == nil || request["slot"] is String,
+              request["slot"] == nil || (request["slot"] as? String).map({ !$0.isEmpty }) == true,
               key == ((request["slot"] as? String).map { hubKey(session: session, slot: $0) } ?? hubKey(session: session, url: url)),
               request["title"] is String,
               let timeout = request["timeout"] as? Int, timeout >= 0 else {
@@ -4124,11 +4129,13 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if let existing = tabs.first(where: { $0.key == key }) { tab = existing }
         else {
             tab = HubTab(hub: self, key: key, session: session, url: url, title: "")
-            tab.slot = request["slot"] as? String; tab.group = request["group"] as? String
+            tab.slot = request["slot"] as? String
+            tab.group = (request["group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             tabs.append(tab)
         }
         let wasMovedByUser = tab.movedByUser
         tab.reopen(request, peer: peer, url: url)
+        let silentDisplayReopen = !isNew && tab.display
         let id = hubTabID(tab.key)
         if !tab.display, let inbox = arrangement?.inbox, !wasMovedByUser {
             arrangement?.place(id, in: inbox, first: true)
@@ -4151,9 +4158,9 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             // Leave focus and the selected tab alone, even when the window is in front: the reader
             // keeps their place. The new tab shows as unread; in the background the Dock icon bounces once.
             refresh()
-            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+            if !silentDisplayReopen && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
-        if !fresh { NSSound(named: "Tink")?.play() }
+        if !fresh && !silentDisplayReopen { NSSound(named: "Tink")?.play() }
     }
     func disconnected(_ peer: HubPeer) {
         guard peers[peer.fd] === peer else { return }
@@ -4314,6 +4321,18 @@ func runHub() -> Never {
 }
 
 // MARK: - Main
+
+// Reserve closed standard descriptors before any mode can create a socket.
+for fd in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
+    if fcntl(fd, F_GETFD) == -1 && errno == EBADF {
+        let replacement = Darwin.open("/dev/null", O_RDWR)
+        guard replacement >= 0 else { exit(3) }
+        if replacement != fd {
+            guard dup2(replacement, fd) >= 0 else { close(replacement); exit(3) }
+            close(replacement)
+        }
+    }
+}
 
 if CommandLine.arguments.dropFirst().first == "hub" {
     runHubCommand(Array(CommandLine.arguments.dropFirst(2)))
