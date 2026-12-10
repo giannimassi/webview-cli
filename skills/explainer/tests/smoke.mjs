@@ -113,6 +113,8 @@ for(const bridge of [false,true]){
 
   const review=d.getElementById('review'), cards=review.querySelectorAll('.review-card');
   check(cards[1].hidden,'one-at-a-time starts at first card');review.querySelector('[data-next]').click();check(cards[0].hidden && !cards[1].hidden,'next card');check(review.querySelector('.review-nav span').textContent==='Item 2 of 2','counter updates');review.querySelector('[data-prev]').click();
+  check(cards[0].querySelector('input[value=remove]').checked && cards[0].querySelector('.rec').textContent==='Recommended','default remains checked and recommended');
+  check(!review.querySelector('button[type=submit]').disabled,'defaults allow Apply immediately');
   const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';
   check(review.querySelector('.review-total').textContent==='Will free 37.0 GB','weighted running total updates');check(cards[1].querySelector('input[value=remove]').disabled,'disabled action');
   submit(w,review);
@@ -122,6 +124,35 @@ for(const bridge of [false,true]){
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
+  for(const explicitNull of [true,false]){
+    const gated=fixture(d), item={id:'deploy',title:'Deploy to production?',choices:[{value:'yes',label:'Deploy',weight:1},{value:'no',label:'Wait',weight:0}]};
+    if(explicitNull)item.default=null;
+    K.review(gated,{items:[item]});
+    const apply=gated.querySelector('button[type=submit]');
+    check(!gated.querySelector('input:checked'),'no default leaves nothing checked');
+    check(!gated.querySelector('.rec'),'no default has no recommendation');
+    check(apply.disabled && gated.querySelector('.review-total').textContent.includes('1 still need a pick'),'pending pick disables Apply and is counted');
+    const count=messages.length;submit(w,gated);
+    check(messages.length===count && gated.querySelector('output').hidden,'programmatic submit cannot bypass pending pick');
+    const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
+    check(!apply.disabled && !gated.querySelector('.review-total').textContent.includes('still need'),'explicit pick enables Apply');
+    submit(w,gated);
+    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''}});checks++;
+  }
+  const mixed=fixture(d);K.review(mixed,{oneAtATime:true,items:[
+    {id:'preset',default:'keep',choices:[{value:'keep',label:'Keep'}]},
+    {id:'first',default:null,choices:[{value:'yes',label:'Yes'}]},
+    {id:'second',choices:[{value:'no',label:'No'}]}
+  ]});
+  check(mixed.querySelector('.review-total').textContent==='2 still need a pick','unweighted footer counts all unanswered cards');
+  const missingCards=mixed.querySelectorAll('.review-card');
+  for(const index of [1,2]){
+    const pick=missingCards[index].querySelector('input');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
+    check(mixed.querySelector('button[type=submit]').disabled===(index===1),'all pending picks required even on hidden cards');
+  }
+  check(mixed.querySelector('.review-total').hidden,'unweighted footer hides after all picks');
+  assert.throws(()=>K.review(fixture(d),{items:[{id:'x',default:'no',disabled:['no'],choices:[{value:'no'}]}]}),/default/);checks++;
+
 
   const term=d.querySelector('abbr');check(term.tabIndex!==0 && term.querySelector('[role=tooltip]').textContent.includes('checksum'),'glossary tooltip, term not tabbable (avoids scroll on window focus)');
   const unknown=d.createElement('dfn');unknown.dataset.term='undefined';d.body.appendChild(unknown);K.glossary(fixture(d),{});check(warnings.some(s=>s.includes('undefined')),'undefined terms warn');

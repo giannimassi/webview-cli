@@ -20,7 +20,7 @@ Always use `webview-cli --url "file:///abs/dir/index.html"`.
 | `target=_blank` | does nothing (no UI delegate) |
 | Escape | **reserved**: it closes the window (`cancelled`, exit 1). Never bind it |
 | Dark mode | follows the system appearance through `prefers-color-scheme`. The kit tokens use `light-dark()`. `#dark` / `#light` in the URL forces one for testing |
-| JS errors | printed to stderr as `[js-error] msg at url:line`. **Keep stderr**: there is no inspector |
+| JS errors | printed to stderr as `[js-error] msg at url:line`. WebKit sanitises errors from `file://` pages to `Script error. at :0` in `[js-error]` lines, with no message or line. **Keep stderr**: there is no inspector |
 | Ready signal | `Kit.ready()` posts `ready`, which prints `[ready]` on stderr and proves the script ran to the end |
 | Window | `--title`, `--width`, `--height`, `--timeout <s>` (0 = none). Undocumented: `--x`, `--y`, `--screen <n>`. The window id is printed on stderr as `[wid] <n>` |
 | Focus | single-window mode activates the app on every launch: **each window steals focus**. In the shared window (`--tab`) only the first page comes to the front; later pages arrive as tabs without taking focus or switching the tab being read (unread ●, a soft "Tink", one Dock bounce when in the background), so opening several pages is safe |

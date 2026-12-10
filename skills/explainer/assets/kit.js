@@ -229,29 +229,32 @@
     data.items.forEach(item=>{
       if(ids.has(String(item.id)))throw new Error('Kit.review: item IDs must be unique'); ids.add(String(item.id));
       if(!item.choices.length || new Set(item.choices.map(c=>String(c.value))).size!==item.choices.length)throw new Error('Kit.review: choices must be nonempty and unique');
-      if(!item.choices.some(c=>c.value===item.default && !(item.disabled||[]).includes(c.value)))throw new Error('Kit.review: default must be an enabled choice');
+      if(item.default!=null && !item.choices.some(c=>c.value===item.default && !(item.disabled||[]).includes(c.value)))throw new Error('Kit.review: default must be an enabled choice');
     });
-    el.innerHTML=`<div class="review-cards">${data.items.map((item,i)=>`<section class="review-card ${item.img?'has-image':''}">${item.img?`<img src="${esc(item.img)}" alt="${esc(item.title)} preview">`:''}<div><h3>${esc(item.title)}</h3><p class="small">${esc(item.subtitle)}</p><ul class="evidence">${(item.evidence||[]).map(e=>`<li class="${e.ok?'good':'bad'}">${e.ok?'✓':'✗'} ${esc(e.text)}</li>`).join('')}</ul><details class="review-note"><summary>+ note</summary><label>Note for ${esc(item.title)}<textarea rows="2"></textarea></label></details></div><div class="choices">${item.choices.map(c=>`<label class="${c.value===item.default?'selected':''}"><input type="radio" name="${prefix}-${i}" value="${esc(c.value)}" ${c.value===item.default?'checked':''} ${(item.disabled||[]).includes(c.value)?'disabled':''}> ${esc(c.label)}${c.value===item.default?' <span class="rec">Recommended</span>':''}<small>${esc(c.hint)}</small></label>`).join('')}</div></section>`).join('')}</div>${data.oneAtATime?'<nav class="review-nav" aria-label="Review items"><button type="button" data-prev>Prev</button><span aria-live="polite"></span><button type="button" data-next>Next</button></nav>':''}<footer class="decide review-footer"><form><div class="review-total" aria-live="polite"></div><button type="button" data-cancel>Cancel (change nothing)</button><button type="submit" class="primary">Apply choices</button><output hidden></output></form></footer>`;
-    const cards=Array.from(el.querySelectorAll('.review-card')), total=el.querySelector('.review-total');
+    el.innerHTML=`<div class="review-cards">${data.items.map((item,i)=>`<section class="review-card ${item.img?'has-image':''}">${item.img?`<img src="${esc(item.img)}" alt="${esc(item.title)} preview">`:''}<div><h3>${esc(item.title)}</h3><p class="small">${esc(item.subtitle)}</p><ul class="evidence">${(item.evidence||[]).map(e=>`<li class="${e.ok?'good':'bad'}">${e.ok?'✓':'✗'} ${esc(e.text)}</li>`).join('')}</ul><details class="review-note"><summary>+ note</summary><label>Note for ${esc(item.title)}<textarea rows="2"></textarea></label></details></div><div class="choices">${item.choices.map(c=>`<label class="${item.default!=null && c.value===item.default?'selected':''}"><input type="radio" name="${prefix}-${i}" value="${esc(c.value)}" ${item.default!=null && c.value===item.default?'checked':''} ${(item.disabled||[]).includes(c.value)?'disabled':''}> ${esc(c.label)}${item.default!=null && c.value===item.default?' <span class="rec">Recommended</span>':''}<small>${esc(c.hint)}</small></label>`).join('')}</div></section>`).join('')}</div>${data.oneAtATime?'<nav class="review-nav" aria-label="Review items"><button type="button" data-prev>Prev</button><span aria-live="polite"></span><button type="button" data-next>Next</button></nav>':''}<footer class="decide review-footer"><form><div class="review-total" aria-live="polite"></div><button type="button" data-cancel>Cancel (change nothing)</button><button type="submit" class="primary">Apply choices</button><output hidden></output></form></footer>`;
+    const cards=Array.from(el.querySelectorAll('.review-card')), total=el.querySelector('.review-total'), apply=el.querySelector('button[type=submit]');
     const weighted=data.items.some(i=>i.choices.some(c=>c.weight!=null));
     const refresh=()=>{
-      let sum=0;
+      let sum=0, missing=0;
       cards.forEach((card,i)=>{
         const chosen=card.querySelector('input:checked');
         card.querySelectorAll('.choices label').forEach(l=>l.classList.toggle('selected',l.querySelector('input').checked));
+        if(!chosen){missing++;return;}
         const c=data.items[i].choices.find(c=>String(c.value)===chosen.value); if(c.weight!=null)sum+=finite(c.weight);
       });
-      total.hidden=!weighted;
+      total.hidden=!weighted && !missing;
+      apply.disabled=missing>0;
       // Named formatters are explicit window functions; never evaluate a string.
       const formatter=typeof data.totalLabel==='string' && Object.prototype.hasOwnProperty.call(window,data.totalLabel) && typeof window[data.totalLabel]==='function' ? window[data.totalLabel] : null;
-      total.textContent=weighted?(formatter?String(formatter(sum)):'Total: '+fmt(sum)+(data.unit||'')):'';
+      total.textContent=(weighted?(formatter?String(formatter(sum)):'Total: '+fmt(sum)+(data.unit||'')):'')+(missing?(weighted?' · ':'')+missing+' still need a pick':'');
     };
     el.addEventListener('change',refresh); refresh();
     const send=payload=>{
       if(!post('complete',payload)){const out=el.querySelector('output'); out.hidden=false;out.textContent=JSON.stringify(payload);}
     };
     el.querySelector('form').addEventListener('submit',e=>{
-      e.preventDefault(); const decisions=Object.create(null),notes=Object.create(null);
+      e.preventDefault(); if(apply.disabled)return;
+      const decisions=Object.create(null),notes=Object.create(null);
       cards.forEach((card,i)=>{decisions[data.items[i].id]=card.querySelector('input:checked').value;notes[data.items[i].id]=card.querySelector('textarea').value.trim();});
       send({action:'apply',decisions,notes});
     });

@@ -108,11 +108,16 @@ Don't restate the page in chat.
 **Read-only page:** the window closing (`exit=1`, `cancelled`) is the normal outcome.
 
 **Page with `Kit.review`:**
+- A card that asks for a gated action (merge, deploy to prod, sending something outbound) gets `default: null`, so Apply needs an explicit pick. A preselected safe default cannot distinguish a real "no" from Apply pressed on the default.
 - The payload arrives in `result.json` / stdout as `{"status":"completed","data":{…}}`. Act on it, and restate the choices in chat.
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
 
 **Iterating:** edit the same `index.html` ("remove what we completed", "mark what waits on X") and reopen it. Don't start a new page.
+
+### Slots, display and groups
+
+With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab. Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot cancels its prior waiting client, so keep all pending questions on one page.
 
 ## Universal page skeleton
 
@@ -152,7 +157,7 @@ The full data shapes and a live example of each are in `assets/gallery.html`.
 | `matrix` | trade-off matrix, ≤5 options as columns, "differences only" toggle |
 | `status` | many items × stages, split into "waiting on you" and "waiting on others" |
 | `beforeAfter` | PR or change delta, plus the "did not change" regression guard |
-| `review` | decide item by item: preview, evidence, preselected choice, notes, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}}` (empty objects on cancel); `oneAtATime:true` for one card at a time |
+| `review` | decide item by item: preview, evidence, `default:null` (or absent) for no preselection, otherwise a preselected choice; notes, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}}` (empty objects on cancel); `oneAtATime:true` for one card at a time |
 | `feedback` | sign-off: sticky footer with a comment, Approve, Request changes (needs a comment); `sections:true` adds a comment box under every h2 → `{action:"approve" or "changes", comment, comments:{heading:text}}` |
 | `glossary` | term list. Also activates hover definitions on every `<dfn data-term>` |
 | `ready()` | takes no arguments; last line of the page script: proves it ran (`ready: yes` in shot.sh) |
