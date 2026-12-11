@@ -296,6 +296,22 @@
     form.querySelector('[data-changes]').addEventListener('click',()=>send('changes'));
   };
 
+  /* Reply: a read-only page's way to send free text back to the session that opened it. Posts one `complete` with {action:'reply',comment}. */
+  Kit.reply = (el,data={}) => {
+    el=elOf(el);
+    el.innerHTML=`<div class="decide reply"><form><textarea rows="2" aria-label="Reply" placeholder="${esc(data.placeholder||'Reply to this session (optional)')}"></textarea><button type="submit" class="primary">${esc(data.label||'Send')}</button><output hidden></output></form></div>`;
+    const form=el.querySelector('form'), box=form.querySelector('textarea'), out=form.querySelector('output');
+    let sent=false;
+    form.addEventListener('submit',e=>{
+      e.preventDefault(); if(sent)return;
+      const comment=box.value.trim();
+      if(!comment){out.hidden=false;out.textContent='Write a reply before sending.';box.focus();return;}
+      sent=true; const payload={action:'reply',comment};
+      form.querySelectorAll('button,textarea').forEach(n=>{n.disabled=true;});
+      out.hidden=false; out.textContent=post('complete',payload)?'Sent.':JSON.stringify(payload);
+    });
+  };
+
   /* Glossary: immediate CSS tooltips on hover. Terms are NOT made tabbable: WKWebView focuses a tabbable element when the window activates and scrolls the page to it. */
   Kit.glossary = (el,data) => {
     el=elOf(el); el.innerHTML=`<dl class="glossary">${Object.entries(data).map(([term,definition])=>`<dt>${esc(term)}</dt><dd>${esc(definition)}</dd>`).join('')}</dl>`;

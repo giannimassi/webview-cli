@@ -10,7 +10,7 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','live','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','reply','glossary','live','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
@@ -228,4 +228,27 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   d4.window.Kit.feedback('f', {sections:true}); d4.window.Kit.feedback('f', {sections:true});
   check(d4.window.document.querySelectorAll('.section-comment').length===2, 'second feedback call keeps one box per h2');
   console.log('PASS feedback re-render');
+}
+
+// Kit.reply: empty send is refused; a reply completes once with {action:'reply', comment}.
+{
+  const d5 = new JSDOM('<main><div id="r"></div></main>', {runScripts:'outside-only'});
+  const sent = [];
+  d5.window.webkit = {messageHandlers:{complete:{postMessage:b=>sent.push(JSON.parse(JSON.stringify(b)))}}};
+  d5.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d5.window.eval(source);
+  const doc = d5.window.document, submitReply = () => doc.querySelector('#r form').dispatchEvent(new d5.window.Event('submit', {cancelable:true}));
+  d5.window.Kit.reply('r', {placeholder:'Ask <b>me</b>', label:'Reply'});
+  check(doc.querySelector('#r textarea').placeholder==='Ask <b>me</b>' && doc.querySelector('#r button.primary').textContent==='Reply', 'reply placeholder and label are overridable and escaped');
+  doc.querySelector('#r textarea').value = '   ';
+  submitReply();
+  check(sent.length===0 && !doc.querySelector('#r output').hidden && /reply/i.test(doc.querySelector('#r output').textContent), 'empty reply is refused inline');
+  doc.querySelector('#r textarea').value = '  Also check the SSD  ';
+  submitReply(); submitReply();
+  assert.deepEqual(sent, [{action:'reply', comment:'Also check the SSD'}]); checks++;
+  check(doc.querySelector('#r button.primary').disabled && doc.querySelector('#r textarea').disabled, 'reply locks after sending');
+  const d6 = new JSDOM('<div id="r"></div>', {runScripts:'outside-only'});
+  d6.window.ResizeObserver = class { observe(){} disconnect(){} }; d6.window.eval(source); d6.window.Kit.reply('r');
+  check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session (optional)' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
+  console.log('PASS reply bar');
 }

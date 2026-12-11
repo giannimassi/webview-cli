@@ -6,6 +6,7 @@
 <title>Explainer Kit · component gallery</title>
 <link rel="stylesheet" href="kit.css">
 <script src="kit.js"></script>
+<style>/* Gallery only: Kit.feedback already owns the fixed footer, so the reply bar is shown in place. */ #reply .decide{position:static;border:1px solid var(--rule);border-radius:8px}</style>
 </head>
 <body>
 <main class="wrap">
@@ -29,6 +30,7 @@
 <section><h2>Choose whether to deploy</h2><p class="caption">Kit.review with default:null — Apply needs an explicit pick for a gated action.</p><div id="gated-review"></div></section>
 <section id="review-section"><h2>Review local copies</h2><p class="caption">Kit.review(el, data) — collect per-item choices and notes, with a running total.</p><div data-component="review" id="review"></div></section>
 <section id="feedback-section"><h2>Approve or request changes</h2><p class="caption">Kit.feedback(el, {sections:true}) — a sticky footer with a comment, Approve and Request changes; <code>sections</code> adds a comment box under every h2. Sends one final result.</p><div data-component="feedback" id="feedback"></div></section>
+<section id="reply-section"><h2>Reply to the session</h2><p class="caption">Kit.reply(el, {placeholder, label}) — for read-only pages: a sticky footer where the reader sends free text back. Send completes the page once with <code>{action:"reply", comment}</code>; empty text is refused. Shown in place here because Kit.feedback holds this page's footer.</p><div data-component="reply" id="reply"></div></section>
 <section><h2>Live exchanges</h2><p class="caption">Kit.live.send(data) sends an event without ending the tab. Kit.live.on(fn) receives updates. Open with --tab --slot demo --live.</p><div data-component="live"><button type="button" id="live-send">Send ping</button><output id="live-output" aria-live="polite">Waiting for an update.</output></div></section>
 <section><h2>Terms</h2><p class="caption">Kit.glossary(el, definitions) — define terms and enable immediate focus/hover tooltips.</p><p>A matching <abbr>MD5</abbr> verifies the copy. A <dfn data-term="cloud-only">cloud-only</dfn> file still needs a separate backup.</p><div data-component="glossary" id="glossary"></div></section>
 <section><h2>Callouts</h2><p class="caption">CSS .callout.risk|ok|note — pair an icon with a named finding.</p>
@@ -71,6 +73,7 @@ const DATA = {
 Object.keys(DATA).forEach(name => Kit[name](name, DATA[name]));
 Kit.review('gated-review',{items:[{id:'deploy',title:'Deploy this release to production?',subtitle:'Choose explicitly before applying.',default:null,choices:[{value:'deploy',label:'Deploy to production'},{value:'wait',label:'Wait'}]}]});
 Kit.feedback('feedback', {});
+Kit.reply('reply', {placeholder:'Questions or follow-ups for this session'});
 document.getElementById('live-send').onclick=()=>Kit.live.send({ping:1});
 Kit.live.on(data=>{document.getElementById('live-output').textContent=JSON.stringify(data);});
 Kit.ready();
