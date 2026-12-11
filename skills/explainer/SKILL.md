@@ -38,7 +38,7 @@ Pick one archetype and read its section in `references/archetypes.md`, plus the 
 - H metric
 - I for-others
 
-The file also has the visual-form chooser and the text and interaction rules. Two archetypes means two pages.
+Two archetypes means two pages.
 
 ### 2. Get the facts right before designing
 - Verify every number against its live source (database, billing system, logs, the current code), not against a note.
@@ -54,15 +54,28 @@ The file also has the visual-form chooser and the text and interaction rules. Tw
 
 If you can't write line 1, you don't understand the topic yet. Go back to step 2.
 
-### 4. Build the page
-Create the page folder, then edit its `index.html`:
+### 4. Build the page in one call
+Every extra turn re-reads the whole session, so build in one Bash call: create the folder, write the page, screenshot it. Then Read the PNG.
 
 ```bash
 S=<this skill's directory>   # e.g. ~/.claude/skills/explainer
-D=$("$S/scripts/new.sh" <short-slug> [base-dir])   # → ${EXPLAINER_DIR:-~/explainers}/<date>-<slug>/
+D=$("$S/scripts/new.sh" <short-slug> [base-dir] - <<'HTML'
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Claim</title>
+<link rel="stylesheet" href="kit.css"><script src="kit.js"></script></head>
+<body><main class="wrap">
+<header class="top"><div><span class="verdict risk">Risk</span><h1>Claim</h1><p class="lede">Context</p></div><div id="kpis"></div></header>
+<figure><div class="fig" id="picture" role="img" aria-label="…"></div><figcaption>What to see</figcaption></figure>
+<section id="next"><h2>Section heading as a claim</h2>…</section>
+</main><script>
+const DATA = {kpis:[…], flow:{…}};
+Kit.kpis('kpis', DATA.kpis); Kit.flow('picture', DATA.flow);
+Kit.ready();
+</script></body></html>
+HTML
+) && "$S/scripts/shot.sh" "$D"
 ```
 
-The folder holds `index.html` (from `assets/starter.html`) plus `kit.css` and `kit.js`. It is self-contained and works offline.
+`new.sh` prints `${EXPLAINER_DIR:-~/explainers}/<date>-<slug>/`, holding `index.html`, `kit.css` and `kit.js`: self-contained, works offline. `-` reads the page from stdin (without it you get `assets/starter.html`). It never overwrites an existing page.
 
 - **Copy, don't invent.** Open `assets/gallery.html` and copy the components you need: every `Kit.*` component, rendered with realistic sample data and labelled with the function that makes it. The API is summarised below.
 - **Data lives inline** in the page's `DATA` object. `fetch()` of local files fails on `file://`.
@@ -73,24 +86,16 @@ The folder holds `index.html` (from `assets/starter.html`) plus `kit.css` and `k
 - **Optional checks if available.** In Claude Code, the `dataviz` skill has chart heuristics and a palette validator. The artifact guide topics `design` and `diagrams` (claude-artifacts MCP) have layout and diagram rules. The kit already follows them, so the page doesn't depend on them.
 
 ### 5. Look at it before showing it
-```bash
-"$S/scripts/shot.sh" "$D"            # 1100px, light
-"$S/scripts/shot.sh" "$D" 640        # narrow
-"$S/scripts/shot.sh" "$D" 1100 860 dark
-```
-shot.sh renders headless (offscreen, no focus change) and captures one viewport, so a plain shot only shows the first screen. Give every `<section>` an `id` and shoot each one too: `"$S/scripts/shot.sh" "$D" 1100 860 <id>` scrolls to that anchor.
+Read `$D/shots/1100.png`. shot.sh renders headless (no focus change), writes a 1x PNG of one viewport, so it shows only the first screen. More views: `"$S/scripts/shot.sh" "$D" 640` (narrow), `… 1100 860 dark`, and `… 1100 860 <section-id>` to scroll to a section (give each `<section>` an `id`).
 
-Read each PNG and fix what you see:
-- overlapping labels
-- clipped text
-- empty bands
-- a visual that doesn't prove the H1
-- anything that needs a click to understand
+Fix what you see: overlapping labels, clipped text, empty bands, a visual that doesn't prove the H1, anything that needs a click to understand.
 
-`ready: NO` or any `[js-error]` means the page is broken. Fix it before showing it.
+`ready: NO`, any `[js-error]` or a `syntax-error: index.html:<line>` line means the page is broken. Fix it before showing it.
+
+**Iterating** (fixes from the shot, or the user's "remove what we completed"): patch `index.html` with Edit (or a scripted replace) and re-run shot.sh. Write the whole file only when rewriting most of the page. Keep the same page; don't start a new one.
 
 ### 6. Deliver
-Open the window in the background, so you stay responsive:
+Open the window in the background, in the same turn as the short chat reply:
 
 ```bash
 "$S/scripts/open.sh" "$D"     # Claude Code: Bash run_in_background: true
@@ -98,12 +103,7 @@ Open the window in the background, so you stay responsive:
 
 With webview-cli 0.5 or later the page opens as a **tab in one shared window**, labelled with this session's name (from `EXPLAINER_SESSION`, the Claude Code job name, or the folder). Reopening the same page after editing it replaces its tab. When the user acts, the background command exits with the page's payload and you are notified: read `$D/result.json` and act on it. `EXPLAINER_WINDOW=single` forces a window of its own.
 
-The chat reply is 1–3 lines:
-- what the window shows
-- the page path
-- anything that needs an answer
-
-Don't restate the page in chat.
+The chat reply is 1–3 lines: what the window shows, the page path, anything that needs an answer. Don't restate the page in chat.
 
 **Read-only page:** the window closing (`exit=1`, `cancelled`) is the normal outcome.
 
@@ -116,11 +116,12 @@ Don't restate the page in chat.
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
 
-**Iterating:** edit the same `index.html` ("remove what we completed", "mark what waits on X") and reopen it. Don't start a new page.
+**Iterating:** patch the page (step 5) and run open.sh again: it replaces the tab.
 
 ### Slots, display and groups
 
 With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab. Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot cancels its prior waiting client, so keep all pending questions on one page.
+open.sh also writes `EXPLAINER_GROUP` to `$D/.group` (removed when unset), so a tool arranging the window knows which group a waiting page asked for, even after the hub moved it to its inbox.
 
 ## Universal page skeleton
 
