@@ -26,8 +26,10 @@
 <section><h2>Exceptions first</h2><p class="caption">Kit.status(el, data) — separate your blockers from other people's work.</p><div data-component="status" id="status"></div></section>
 <section><h2>The proposed change</h2><p class="caption">Kit.beforeAfter(el, data) — compare the result and state what stays unchanged.</p><div data-component="beforeAfter" id="beforeAfter"></div></section>
 <section><h2>Next steps</h2><p class="caption">Kit.steps(el, rows) — locate the reader in an ordered workflow.</p><div data-component="steps" id="steps"></div></section>
+<section><h2>Choose whether to deploy</h2><p class="caption">Kit.review with default:null — Apply needs an explicit pick for a gated action.</p><div id="gated-review"></div></section>
 <section id="review-section"><h2>Review local copies</h2><p class="caption">Kit.review(el, data) — collect per-item choices and notes, with a running total.</p><div data-component="review" id="review"></div></section>
 <section id="feedback-section"><h2>Approve or request changes</h2><p class="caption">Kit.feedback(el, {sections:true}) — a sticky footer with a comment, Approve and Request changes; <code>sections</code> adds a comment box under every h2. Sends one final result.</p><div data-component="feedback" id="feedback"></div></section>
+<section><h2>Live exchanges</h2><p class="caption">Kit.live.send(data) sends an event without ending the tab. Kit.live.on(fn) receives updates. Open with --tab --slot demo --live.</p><div data-component="live"><button type="button" id="live-send">Send ping</button><output id="live-output" aria-live="polite">Waiting for an update.</output></div></section>
 <section><h2>Terms</h2><p class="caption">Kit.glossary(el, definitions) — define terms and enable immediate focus/hover tooltips.</p><p>A matching <abbr>MD5</abbr> verifies the copy. A <dfn data-term="cloud-only">cloud-only</dfn> file still needs a separate backup.</p><div data-component="glossary" id="glossary"></div></section>
 <section><h2>Callouts</h2><p class="caption">CSS .callout.risk|ok|note — pair an icon with a named finding.</p>
 <div class="callout risk"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z" fill="currentColor"/></svg><div><strong>Risk: one checksum differs</strong>Leave that copy in place until it is reconciled.</div></div>
@@ -67,7 +69,10 @@ const DATA = {
   glossary:{MD5:'A checksum used here to compare file contents; it is not an authenticity guarantee.','cloud-only':'Stored remotely without a full local copy.'}
 };
 Object.keys(DATA).forEach(name => Kit[name](name, DATA[name]));
+Kit.review('gated-review',{items:[{id:'deploy',title:'Deploy this release to production?',subtitle:'Choose explicitly before applying.',default:null,choices:[{value:'deploy',label:'Deploy to production'},{value:'wait',label:'Wait'}]}]});
 Kit.feedback('feedback', {});
+document.getElementById('live-send').onclick=()=>Kit.live.send({ping:1});
+Kit.live.on(data=>{document.getElementById('live-output').textContent=JSON.stringify(data);});
 Kit.ready();
 </script>
 </body>

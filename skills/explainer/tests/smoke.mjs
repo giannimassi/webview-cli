@@ -10,7 +10,7 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','live','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
@@ -33,7 +33,7 @@ async function load(bridge) {
     url:new URL('gallery.html',root).href,runScripts:'dangerously',resources:new OfflineResources(),virtualConsole:vc,
     beforeParse(w){
       w.ResizeObserver=class {observe(){} disconnect(){}};
-      if(bridge)w.webkit={messageHandlers:Object.fromEntries(['ready','complete','openExternal'].map(name=>[name,{postMessage:body=>messages.push({name,body})}]))};
+      if(bridge)w.webkit={messageHandlers:Object.fromEntries(['ready','complete','openExternal','event'].map(name=>[name,{postMessage:body=>messages.push({name,body})}]))};
       w.addEventListener('error',e=>errors.push(e.error || e.message));
     }
   });
@@ -52,10 +52,27 @@ for(const bridge of [false,true]){
   const {dom,w,d,errors,warnings,messages}=await load(bridge), K=w.Kit;
   check(errors.length===0,`gallery has no errors (${bridge?'webview':'browser'}): ${errors}`);
   assert.deepEqual(Object.keys(K).sort(),expected.slice().sort()); checks++;
-  for(const name of expected.filter(n=>n!=='ready'))check(d.querySelector(`[data-component="${name}"]`).innerHTML.trim().length>0,`${name} renders`);
+  for(const name of expected.filter(n=>!['ready','live'].includes(n)))check(d.querySelector(`[data-component="${name}"]`).innerHTML.trim().length>0,`${name} renders`);
   check(warnings.length===0,'gallery has no undefined glossary terms');
   check(K.ready()===bridge,'ready returns bridge availability');
   if(bridge)check(messages.some(m=>m.name==='ready'),'ready bridge message');
+
+  const completedBefore=messages.filter(m=>m.name==='complete').length;
+  const received=[];
+  const unsubscribe=K.live.on(data=>received.push(plain(data)));
+  for(const detail of [{x:1},null,['日本語'],true,17,'text']) {
+    w.dispatchEvent(new w.CustomEvent('webview-cli:update',{detail}));
+    assert.deepEqual(received.at(-1),detail);checks++;
+    K.live.send(detail);
+    if(bridge)assert.deepEqual(plain(messages.at(-1)),{name:'event',body:detail});
+  }
+  unsubscribe();
+  w.dispatchEvent(new w.CustomEvent('webview-cli:update',{detail:'ignored'}));
+  check(received.length===6,'live unsubscribe');
+  check(messages.filter(m=>m.name==='complete').length===completedBefore,'live never completes');
+  d.getElementById('live-send').click();
+  if(bridge)assert.deepEqual(plain(messages.at(-1)),{name:'event',body:{ping:1}});
+  check(d.getElementById('live-output').textContent==='"ignored"','gallery displays live update');
 
   // Text and attribute injection across all renderers; html is the explicit opt-in.
   const evil='<script>window.pwned=1</script><img src=x onerror="window.pwned=1">';
@@ -96,6 +113,8 @@ for(const bridge of [false,true]){
 
   const review=d.getElementById('review'), cards=review.querySelectorAll('.review-card');
   check(cards[1].hidden,'one-at-a-time starts at first card');review.querySelector('[data-next]').click();check(cards[0].hidden && !cards[1].hidden,'next card');check(review.querySelector('.review-nav span').textContent==='Item 2 of 2','counter updates');review.querySelector('[data-prev]').click();
+  check(cards[0].querySelector('input[value=remove]').checked && cards[0].querySelector('.rec').textContent==='Recommended','default remains checked and recommended');
+  check(!review.querySelector('button[type=submit]').disabled,'defaults allow Apply immediately');
   const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';
   check(review.querySelector('.review-total').textContent==='Will free 37.0 GB','weighted running total updates');check(cards[1].querySelector('input[value=remove]').disabled,'disabled action');
   submit(w,review);
@@ -105,6 +124,35 @@ for(const bridge of [false,true]){
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
+  for(const explicitNull of [true,false]){
+    const gated=fixture(d), item={id:'deploy',title:'Deploy to production?',choices:[{value:'yes',label:'Deploy',weight:1},{value:'no',label:'Wait',weight:0}]};
+    if(explicitNull)item.default=null;
+    K.review(gated,{items:[item]});
+    const apply=gated.querySelector('button[type=submit]');
+    check(!gated.querySelector('input:checked'),'no default leaves nothing checked');
+    check(!gated.querySelector('.rec'),'no default has no recommendation');
+    check(apply.disabled && gated.querySelector('.review-total').textContent.includes('Picks needed: 1'),'pending pick disables Apply and is counted');
+    const count=messages.length;submit(w,gated);
+    check(messages.length===count && gated.querySelector('output').hidden,'programmatic submit cannot bypass pending pick');
+    const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
+    check(!apply.disabled && !gated.querySelector('.review-total').textContent.includes('still need'),'explicit pick enables Apply');
+    submit(w,gated);
+    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''}});checks++;
+  }
+  const mixed=fixture(d);K.review(mixed,{oneAtATime:true,items:[
+    {id:'preset',default:'keep',choices:[{value:'keep',label:'Keep'}]},
+    {id:'first',default:null,choices:[{value:'yes',label:'Yes'}]},
+    {id:'second',choices:[{value:'no',label:'No'}]}
+  ]});
+  check(mixed.querySelector('.review-total').textContent==='Picks needed: 2','unweighted footer counts all unanswered cards');
+  const missingCards=mixed.querySelectorAll('.review-card');
+  for(const index of [1,2]){
+    const pick=missingCards[index].querySelector('input');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
+    check(mixed.querySelector('button[type=submit]').disabled===(index===1),'all pending picks required even on hidden cards');
+  }
+  check(mixed.querySelector('.review-total').hidden,'unweighted footer hides after all picks');
+  assert.throws(()=>K.review(fixture(d),{items:[{id:'x',default:'no',disabled:['no'],choices:[{value:'no'}]}]}),/default/);checks++;
+
 
   const term=d.querySelector('abbr');check(term.tabIndex!==0 && term.querySelector('[role=tooltip]').textContent.includes('checksum'),'glossary tooltip, term not tabbable (avoids scroll on window focus)');
   const unknown=d.createElement('dfn');unknown.dataset.term='undefined';d.body.appendChild(unknown);K.glossary(fixture(d),{});check(warnings.some(s=>s.includes('undefined')),'undefined terms warn');

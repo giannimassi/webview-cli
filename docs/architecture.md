@@ -105,7 +105,7 @@ This handles both "stdin first" and "navigation first" orderings correctly.
 
 `--tab` branches before NSApplication initialization. `runHubClient` validates the
 URL, obtains a private socket directory, connects (or spawns a detached `--hub`),
-sends one open frame, then waits for its result. It never creates an AppKit object.
+sends an open frame, then waits for its result (or streams events and updates for `--live`). New open flags first negotiate the 0.6.0 version on a separate connection. It never creates an AppKit object.
 `runHub` binds the socket before starting AppKit, holds `hub.lock` for its lifetime,
 and starts one `.regular` application with the existing Dock icon.
 
@@ -114,6 +114,16 @@ sidebar and ordered tabs. It lazily creates the window for the first valid open.
 The main queue serializes tab mutations and UI work. Connection readers and
 bounded result writers run off the main queue. A duplicated write descriptor
 keeps a disconnected client's descriptor from being reused during a pending send.
+
+The listener dispatches requests by `type`: `version` reports the protocol and features;
+`list` snapshots sidebar order, selection and tab state; `arrange` replaces pins,
+groups, inbox and notes; `close` refuses waiting tabs unless forced; and `update`
+delivers data only to an attached live tab. Control requests never start a hub.
+Legacy open frames without `type` remain accepted. Main-queue handlers apply all
+model changes, preserving user-dragged positions. Slot keys retain a tab across URL
+changes; display tabs return `shown` after load without a waiting attachment or
+detached banner. Live attachments forward page events and receive updates as DOM
+`webview-cli:update` events without reloading or completing the page.
 
 `HubTab` owns one WKWebView, bridge, navigation delegate, timeout and title
 observation. Each tab uses an ephemeral data store. Switching removes a webview
@@ -139,4 +149,4 @@ window behavior, detached startup, replacement and client death. Test fixtures c
 be retained with `WVCLI_TEST_KEEP_FILES=1` (enabled by make); none are repository files.
 
 The build strips local symbols (`strip -x`) after compilation to keep the shared-window
-binary within the existing 500 KiB CI budget; exported symbols and runtime metadata remain.
+binary within the 600KB (614400-byte) CI budget; exported symbols and runtime metadata remain.
