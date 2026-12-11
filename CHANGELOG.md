@@ -2,6 +2,15 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Explainer: builds take fewer turns. SKILL.md builds a page in one Bash call (`new.sh` with the page on stdin, then `shot.sh`), patches `index.html` when iterating, and replaces the Kit API table with a cheat sheet of exact data shapes that the smoke test runs against `kit.js`.
+- Explainer: `new.sh <slug> [base-dir] -` reads the page from stdin. It never overwrites an existing page.
+- Explainer: `shot.sh` downscales screenshots to 1x (CSS width) with `sips`, about a quarter of the image tokens to read back. With `node` on PATH it also prints inline-script syntax errors with their line in `index.html`, instead of WebKit's `Script error. at :0`.
+- Explainer: `open.sh` writes `EXPLAINER_GROUP` to `<dir>/.group` before the page opens, so a tool arranging the window can tell which group a waiting page asked for.
+
 ## [0.6.1] — 2026-12-11
 
 ### Added
