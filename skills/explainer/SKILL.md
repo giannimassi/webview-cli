@@ -107,9 +107,12 @@ Don't restate the page in chat.
 
 **Read-only page:** the window closing (`exit=1`, `cancelled`) is the normal outcome.
 
+**Read-only page that waits (not a display tab):** end it with `Kit.reply` so the reader can answer back. A display tab (`EXPLAINER_DISPLAY=1`) returns right after load, so nothing could receive a reply: leave `Kit.reply` off those. When the result is `{"action":"reply","comment":"…"}`, read `comment` and act on it like a message from the user in chat.
+
 **Page with `Kit.review`:**
 - A card that asks for a gated action (merge, deploy to prod, sending something outbound) gets `default: null`, so Apply needs an explicit pick. A preselected safe default cannot distinguish a real "no" from Apply pressed on the default.
 - The payload arrives in `result.json` / stdout as `{"status":"completed","data":{…}}`. Act on it, and restate the choices in chat.
+- Read `comment` too (the footer's "Anything else?" box, `""` when empty). It can arrive on cancel as well, and it may change how the picks should be applied.
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
 
@@ -157,8 +160,9 @@ The full data shapes and a live example of each are in `assets/gallery.html`.
 | `matrix` | trade-off matrix, ≤5 options as columns, "differences only" toggle |
 | `status` | many items × stages, split into "waiting on you" and "waiting on others" |
 | `beforeAfter` | PR or change delta, plus the "did not change" regression guard |
-| `review` | decide item by item: preview, evidence, `default:null` (or absent) for no preselection, otherwise a preselected choice; notes, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}}` (empty objects on cancel); `oneAtATime:true` for one card at a time |
+| `review` | decide item by item: preview, evidence, `default:null` (or absent) for no preselection, otherwise a preselected choice; notes, an optional general comment in the footer, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}, comment}` (empty objects on cancel; `comment` is the trimmed footer text, `""` when empty, sent on both); `oneAtATime:true` for one card at a time |
 | `feedback` | sign-off: sticky footer with a comment, Approve, Request changes (needs a comment); `sections:true` adds a comment box under every h2 → `{action:"approve" or "changes", comment, comments:{heading:text}}` |
+| `reply` | read-only pages: sticky footer with a textarea and Send, so the reader can answer the session that opened the page; `placeholder` and `label` override the defaults ("Reply to this session", "Send"). Empty text is refused inline. Sends once → `{action:"reply", comment}`; closing without sending stays `cancelled` |
 | `glossary` | term list. Also activates hover definitions on every `<dfn data-term>` |
 | `ready()` | takes no arguments; last line of the page script: proves it ran (`ready: yes` in shot.sh) |
 

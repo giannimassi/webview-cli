@@ -231,7 +231,7 @@
       if(!item.choices.length || new Set(item.choices.map(c=>String(c.value))).size!==item.choices.length)throw new Error('Kit.review: choices must be nonempty and unique');
       if(item.default!=null && !item.choices.some(c=>c.value===item.default && !(item.disabled||[]).includes(c.value)))throw new Error('Kit.review: default must be an enabled choice');
     });
-    el.innerHTML=`<div class="review-cards">${data.items.map((item,i)=>`<section class="review-card ${item.img?'has-image':''}">${item.img?`<img src="${esc(item.img)}" alt="${esc(item.title)} preview">`:''}<div><h3>${esc(item.title)}</h3><p class="small">${esc(item.subtitle)}</p><ul class="evidence">${(item.evidence||[]).map(e=>`<li class="${e.ok?'good':'bad'}">${e.ok?'✓':'✗'} ${esc(e.text)}</li>`).join('')}</ul><details class="review-note"><summary>+ note</summary><label>Note for ${esc(item.title)}<textarea rows="2"></textarea></label></details></div><div class="choices">${item.choices.map(c=>`<label class="${item.default!=null && c.value===item.default?'selected':''}"><input type="radio" name="${prefix}-${i}" value="${esc(c.value)}" ${item.default!=null && c.value===item.default?'checked':''} ${(item.disabled||[]).includes(c.value)?'disabled':''}> ${esc(c.label)}${item.default!=null && c.value===item.default?' <span class="rec">Recommended</span>':''}<small>${esc(c.hint)}</small></label>`).join('')}</div></section>`).join('')}</div>${data.oneAtATime?'<nav class="review-nav" aria-label="Review items"><button type="button" data-prev>Prev</button><span aria-live="polite"></span><button type="button" data-next>Next</button></nav>':''}<footer class="decide review-footer"><form><div class="review-total" aria-live="polite"></div><button type="button" data-cancel>Cancel (change nothing)</button><button type="submit" class="primary">Apply choices</button><output hidden></output></form></footer>`;
+    el.innerHTML=`<div class="review-cards">${data.items.map((item,i)=>`<section class="review-card ${item.img?'has-image':''}">${item.img?`<img src="${esc(item.img)}" alt="${esc(item.title)} preview">`:''}<div><h3>${esc(item.title)}</h3><p class="small">${esc(item.subtitle)}</p><ul class="evidence">${(item.evidence||[]).map(e=>`<li class="${e.ok?'good':'bad'}">${e.ok?'✓':'✗'} ${esc(e.text)}</li>`).join('')}</ul><details class="review-note"><summary>+ note</summary><label>Note for ${esc(item.title)}<textarea rows="2"></textarea></label></details></div><div class="choices">${item.choices.map(c=>`<label class="${item.default!=null && c.value===item.default?'selected':''}"><input type="radio" name="${prefix}-${i}" value="${esc(c.value)}" ${item.default!=null && c.value===item.default?'checked':''} ${(item.disabled||[]).includes(c.value)?'disabled':''}> ${esc(c.label)}${item.default!=null && c.value===item.default?' <span class="rec">Recommended</span>':''}<small>${esc(c.hint)}</small></label>`).join('')}</div></section>`).join('')}</div>${data.oneAtATime?'<nav class="review-nav" aria-label="Review items"><button type="button" data-prev>Prev</button><span aria-live="polite"></span><button type="button" data-next>Next</button></nav>':''}<footer class="decide review-footer"><form><div class="review-total" aria-live="polite"></div><label class="review-comment">Anything else? (optional)<textarea rows="2" data-comment></textarea></label><button type="button" data-cancel>Cancel (change nothing)</button><button type="submit" class="primary">Apply choices</button><output hidden></output></form></footer>`;
     const cards=Array.from(el.querySelectorAll('.review-card')), total=el.querySelector('.review-total'), apply=el.querySelector('button[type=submit]');
     const weighted=data.items.some(i=>i.choices.some(c=>c.weight!=null));
     const refresh=()=>{
@@ -252,13 +252,15 @@
     const send=payload=>{
       if(!post('complete',payload)){const out=el.querySelector('output'); out.hidden=false;out.textContent=JSON.stringify(payload);}
     };
+    // General comment, separate from the per-card notes; sent with both apply and cancel.
+    const comment=()=>el.querySelector('.review-footer textarea[data-comment]').value.trim();
     el.querySelector('form').addEventListener('submit',e=>{
       e.preventDefault(); if(apply.disabled)return;
       const decisions=Object.create(null),notes=Object.create(null);
       cards.forEach((card,i)=>{decisions[data.items[i].id]=card.querySelector('input:checked').value;notes[data.items[i].id]=card.querySelector('textarea').value.trim();});
-      send({action:'apply',decisions,notes});
+      send({action:'apply',decisions,notes,comment:comment()});
     });
-    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel',decisions:{},notes:{}}));
+    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel',decisions:{},notes:{},comment:comment()}));
     if(data.oneAtATime){let index=0; const nav=el.querySelector('.review-nav');
       const show=()=>{cards.forEach((c,i)=>{c.hidden=i!==index;});nav.querySelector('span').textContent=cards.length?`Item ${index+1} of ${cards.length}`:'Item 0 of 0';nav.querySelector('[data-prev]').disabled=index===0;nav.querySelector('[data-next]').disabled=index>=cards.length-1;};
       nav.querySelector('[data-prev]').addEventListener('click',()=>{index--;show();});
@@ -292,6 +294,22 @@
     };
     form.addEventListener('submit',e=>{e.preventDefault();send('approve');});
     form.querySelector('[data-changes]').addEventListener('click',()=>send('changes'));
+  };
+
+  /* Reply: a read-only page's way to send free text back to the session that opened it. Posts one `complete` with {action:'reply',comment}. */
+  Kit.reply = (el,data={}) => {
+    el=elOf(el);
+    el.innerHTML=`<div class="decide reply"><form><textarea rows="2" aria-label="Reply" placeholder="${esc(data.placeholder||'Reply to this session')}"></textarea><button type="submit" class="primary">${esc(data.label||'Send')}</button><output hidden></output></form></div>`;
+    const form=el.querySelector('form'), box=form.querySelector('textarea'), out=form.querySelector('output');
+    let sent=false;
+    form.addEventListener('submit',e=>{
+      e.preventDefault(); if(sent)return;
+      const comment=box.value.trim();
+      if(!comment){out.hidden=false;out.textContent='Write a reply before sending.';box.focus();return;}
+      sent=true; const payload={action:'reply',comment};
+      form.querySelectorAll('button,textarea').forEach(n=>{n.disabled=true;});
+      out.hidden=false; out.textContent=post('complete',payload)?'Sent.':JSON.stringify(payload);
+    });
   };
 
   /* Glossary: immediate CSS tooltips on hover. Terms are NOT made tabbable: WKWebView focuses a tabbable element when the window activates and scrolls the page to it. */

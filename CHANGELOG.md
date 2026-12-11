@@ -2,6 +2,13 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Explainer: `Kit.reply` gives a read-only page a sticky reply box. Send completes the page once with `{action:"reply", comment}`; empty text is refused, and closing without sending stays `cancelled`.
+- Explainer: `Kit.review` has an optional "Anything else?" box in its footer. The payload gains `comment` (trimmed text, `""` when empty) on both apply and cancel.
+
 ## [0.6.0] — 2026-12-11
 
 ### Added

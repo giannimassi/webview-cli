@@ -10,7 +10,7 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','glossary','live','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','reply','glossary','live','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
@@ -115,12 +115,13 @@ for(const bridge of [false,true]){
   check(cards[1].hidden,'one-at-a-time starts at first card');review.querySelector('[data-next]').click();check(cards[0].hidden && !cards[1].hidden,'next card');check(review.querySelector('.review-nav span').textContent==='Item 2 of 2','counter updates');review.querySelector('[data-prev]').click();
   check(cards[0].querySelector('input[value=remove]').checked && cards[0].querySelector('.rec').textContent==='Recommended','default remains checked and recommended');
   check(!review.querySelector('button[type=submit]').disabled,'defaults allow Apply immediately');
-  const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';
+  const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';review.querySelector('textarea[data-comment]').value='  Do the SSD check first  ';
   check(review.querySelector('.review-total').textContent==='Will free 37.0 GB','weighted running total updates');check(cards[1].querySelector('input[value=remove]').disabled,'disabled action');
   submit(w,review);
   const applied=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review);
-  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''}});checks++;
-  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{}});checks++;
+  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''},comment:'Do the SSD check first'});checks++;
+  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{},comment:'Do the SSD check first'});checks++;
+  review.querySelector('textarea[data-comment]').value='   ';review.querySelector('[data-cancel]').click();check((bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review)).comment==='','blank review comment sends empty string');
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
@@ -137,7 +138,7 @@ for(const bridge of [false,true]){
     const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(!apply.disabled && !gated.querySelector('.review-total').textContent.includes('still need'),'explicit pick enables Apply');
     submit(w,gated);
-    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''}});checks++;
+    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''},comment:''});checks++;
   }
   const mixed=fixture(d);K.review(mixed,{oneAtATime:true,items:[
     {id:'preset',default:'keep',choices:[{value:'keep',label:'Keep'}]},
@@ -227,4 +228,27 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   d4.window.Kit.feedback('f', {sections:true}); d4.window.Kit.feedback('f', {sections:true});
   check(d4.window.document.querySelectorAll('.section-comment').length===2, 'second feedback call keeps one box per h2');
   console.log('PASS feedback re-render');
+}
+
+// Kit.reply: empty send is refused; a reply completes once with {action:'reply', comment}.
+{
+  const d5 = new JSDOM('<main><div id="r"></div></main>', {runScripts:'outside-only'});
+  const sent = [];
+  d5.window.webkit = {messageHandlers:{complete:{postMessage:b=>sent.push(JSON.parse(JSON.stringify(b)))}}};
+  d5.window.ResizeObserver = class { observe(){} disconnect(){} };
+  d5.window.eval(source);
+  const doc = d5.window.document, submitReply = () => doc.querySelector('#r form').dispatchEvent(new d5.window.Event('submit', {cancelable:true}));
+  d5.window.Kit.reply('r', {placeholder:'Ask <b>me</b>', label:'Reply'});
+  check(doc.querySelector('#r textarea').placeholder==='Ask <b>me</b>' && doc.querySelector('#r button.primary').textContent==='Reply', 'reply placeholder and label are overridable and escaped');
+  doc.querySelector('#r textarea').value = '   ';
+  submitReply();
+  check(sent.length===0 && !doc.querySelector('#r output').hidden && /reply/i.test(doc.querySelector('#r output').textContent), 'empty reply is refused inline');
+  doc.querySelector('#r textarea').value = '  Also check the SSD  ';
+  submitReply(); submitReply();
+  assert.deepEqual(sent, [{action:'reply', comment:'Also check the SSD'}]); checks++;
+  check(doc.querySelector('#r button.primary').disabled && doc.querySelector('#r textarea').disabled, 'reply locks after sending');
+  const d6 = new JSDOM('<div id="r"></div>', {runScripts:'outside-only'});
+  d6.window.ResizeObserver = class { observe(){} disconnect(){} }; d6.window.eval(source); d6.window.Kit.reply('r');
+  check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
+  console.log('PASS reply bar');
 }
