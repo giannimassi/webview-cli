@@ -299,7 +299,7 @@
   /* Reply: a read-only page's way to send free text back to the session that opened it. Posts one `complete` with {action:'reply',comment}. */
   Kit.reply = (el,data={}) => {
     el=elOf(el);
-    el.innerHTML=`<div class="decide reply"><form><textarea rows="2" aria-label="Reply" placeholder="${esc(data.placeholder||'Reply to this session (optional)')}"></textarea><button type="submit" class="primary">${esc(data.label||'Send')}</button><output hidden></output></form></div>`;
+    el.innerHTML=`<div class="decide reply"><form><textarea rows="2" aria-label="Reply" placeholder="${esc(data.placeholder||'Reply to this session')}"></textarea><button type="submit" class="primary">${esc(data.label||'Send')}</button><output hidden></output></form></div>`;
     const form=el.querySelector('form'), box=form.querySelector('textarea'), out=form.querySelector('output');
     let sent=false;
     form.addEventListener('submit',e=>{

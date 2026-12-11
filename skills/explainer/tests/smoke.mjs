@@ -249,6 +249,6 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   check(doc.querySelector('#r button.primary').disabled && doc.querySelector('#r textarea').disabled, 'reply locks after sending');
   const d6 = new JSDOM('<div id="r"></div>', {runScripts:'outside-only'});
   d6.window.ResizeObserver = class { observe(){} disconnect(){} }; d6.window.eval(source); d6.window.Kit.reply('r');
-  check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session (optional)' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
+  check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
   console.log('PASS reply bar');
 }
