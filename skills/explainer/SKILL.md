@@ -77,7 +77,7 @@ HTML
 
 `new.sh` prints `${EXPLAINER_DIR:-~/explainers}/<date>-<slug>/`, holding `index.html`, `kit.css` and `kit.js`: self-contained, works offline. `-` reads the page from stdin (without it you get `assets/starter.html`). It never overwrites an existing page.
 
-- **Copy, don't invent.** Open `assets/gallery.html` and copy the components you need: every `Kit.*` component, rendered with realistic sample data and labelled with the function that makes it. The API is summarised below.
+- **Use the Kit cheat sheet below.** Open `assets/gallery.html` only for a component it doesn't list.
 - **Data lives inline** in the page's `DATA` object. `fetch()` of local files fails on `file://`.
 - **Define every term the reader may not know.** Wrap it once as `<dfn data-term="…">` and add it to `Kit.glossary`.
 - **Link every PR, ticket, invoice and dashboard** with full `https://` URLs. The kit routes them to the system browser.
@@ -140,36 +140,37 @@ Glossary (terms used above)
 - `<details>` only for evidence, at most 2 levels, and the summary line states its result ("3 duplicate rows in invoices (SQL + output)").
 - More than about 3 screens means two topics: split it.
 
-## Kit API (`kit.js`, global `Kit`)
+## Kit cheat sheet (`kit.js`, global `Kit`)
 
-Every function takes `(elOrId, data)`. Strings are escaped. Charts draw at real pixel size and redraw on resize.
+Exact shapes of the common calls (checked by `tests/smoke.mjs`). Each takes `(elOrId, data)`; strings are escaped, `{html:'…'}` cells are trusted markup. For the rest, open `assets/gallery.html`: `waterfall` (money bridge, flags totals that don't tie), `ledger` (line items, running total), `matrix` (trade-offs, ≤5 options), `status` (items × stages, waiting on you / others), `beforeAfter` (change delta + "did not change"), `live`.
 
-The full data shapes and a live example of each are in `assets/gallery.html`.
-
-| Function | Use for |
-|---|---|
-| `kpis` | 2–4 headline numbers with unit and delta |
-| `flow` | request path / architecture / causal chain; `hi` = the failing or changed node, `off` = skipped |
-| `line` | trend; `band` = normal range, `events` = deploys or incidents as vertical rules |
-| `bars` | ranking or contributors, one highlighted |
-| `waterfall` | money bridge from start to end; flags totals that don't tie out |
-| `ledger` | line items with running total and source refs; `expectTotal` flags a mismatch |
-| `table` | general table: `num` columns right-aligned, `total` row recomputed, `links` maps a column to its URL column |
-| `timeline` | events in time (UTC), key and bad markers |
-| `steps` | plan / sequence with done / active / blocked / todo and "you are here" |
-| `options` | decision: 2–4 option cards, the pick marked |
-| `matrix` | trade-off matrix, ≤5 options as columns, "differences only" toggle |
-| `status` | many items × stages, split into "waiting on you" and "waiting on others" |
-| `beforeAfter` | PR or change delta, plus the "did not change" regression guard |
-| `review` | decide item by item: preview, evidence, `default:null` (or absent) for no preselection, otherwise a preselected choice; notes, an optional general comment in the footer, running total, Apply / Cancel → `{action:"apply" or "cancel", decisions:{id:value}, notes:{id:text}, comment}` (empty objects on cancel; `comment` is the trimmed footer text, `""` when empty, sent on both); `oneAtATime:true` for one card at a time |
-| `feedback` | sign-off: sticky footer with a comment, Approve, Request changes (needs a comment); `sections:true` adds a comment box under every h2 → `{action:"approve" or "changes", comment, comments:{heading:text}}` |
-| `reply` | read-only pages: sticky footer with a textarea and Send, so the reader can answer the session that opened the page; `placeholder` and `label` override the defaults ("Reply to this session", "Send"). Empty text is refused inline. Sends once → `{action:"reply", comment}`; closing without sending stays `cancelled` |
-| `glossary` | term list. Also activates hover definitions on every `<dfn data-term>` |
-| `ready()` | takes no arguments; last line of the page script: proves it ran (`ready: yes` in shot.sh) |
+```js
+Kit.kpis('k', [{v:'42 ms', l:'p95 latency', d:'+8 vs last week', c:'up'}]);  // c: up|down|flat
+Kit.flow('f', {nodes:['Client','API','DB'], edges:['HTTPS','SQL'], hi:2, off:0});  // edges: n-1 labels; hi = failing/changed node index, off = skipped
+Kit.bars('b', [{l:'checkout', v:42, unit:' ms', hi:true}]);  // unit defaults to ' s'
+Kit.line('l', {x:['Mon','Tue','Wed'], unit:'%', series:[{n:'errors', v:[1,4,2], hi:true}],
+  band:{lo:0, hi:2, label:'normal'}, events:[{i:1, label:'deploy'}], note:{i:1, t:'spike'}});
+Kit.table('t', {head:['PR','Cost','State'], rows:[['repo#1 — "Fix login"', 3, {html:'<b>open</b>'}, 'https://example.com/pr/1']],
+  num:[1], total:true, links:{0:3}});  // num: right-aligned, summed by total; links: column -> index of its URL cell (may sit past head)
+Kit.steps('s', [{title:'Migrate', state:'done'}, {title:'Backfill', state:'active', note:'60%', detail:'more'}]);  // done|active|blocked|todo|skip
+Kit.timeline('tl', [{t:'09:12 UTC', h:'Deploy', s:'v1.4 to prod', k:'key'}]);  // k: key|bad
+Kit.options('o', [{n:'Option A', tag:'Recommended', pick:true, rows:[['Cost','low'], ['Risk','none']]}]);
+Kit.review('r', {items:[{id:'pr-1', title:'Merge repo#1', subtitle:'CI green', img:'',
+    evidence:[{ok:true, text:'tests pass'}, {ok:false, text:'no human review'}],
+    choices:[{value:'merge', label:'Merge', hint:'ships today', weight:1}, {value:'hold', label:'Hold', weight:0}],
+    default:null, disabled:[]}],  // default: a choice value to preselect; null/absent = Apply needs a pick
+  oneAtATime:false, unit:' PRs'});  // weight + unit: running total in the footer
+// -> {action:'apply'|'cancel', decisions:{id:'value'}, notes:{id:'text'}, comment:''}; values come back as strings
+Kit.feedback('fb', {sections:true});  // -> {action:'approve'|'changes', comment, comments:{heading:text}}
+Kit.reply('rp', {placeholder:'Reply to this session', label:'Send'});  // -> {action:'reply', comment}
+Kit.glossary('g', {'p95':'95th percentile latency'});  // also arms every <dfn data-term="p95">
+Kit.ready();  // last line: shot.sh reports ready: yes
+```
 
 CSS-only pieces:
 - `.verdict.ok|risk|note` (the pill)
-- `.callout.risk|ok|note` (an icon box). It is a two-column grid, so it needs an icon and one content block: `<div class="callout note"><svg …></svg><div><strong>Title</strong>Text</div></div>` (copy it from the gallery). Bare text inside the box falls back to a plain paragraph.
+- `.callout.risk|ok|note`: an icon plus one content block (bare text falls back to a plain paragraph):
+  `<div class="callout note"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/></svg><div><strong>Title</strong>Text</div></div>`
 - `.badge.known|inferred|hypothesis|you`
 - `.duo` (text beside its graphic)
 - `<details>` evidence
