@@ -2,6 +2,25 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.0] — 2026-12-11
+
+### Added
+
+- **Shared window control.** `webview-cli hub version|list|arrange|close|update` drives a running shared window without ever starting one. `list` returns every tab with its id, session, state, group and whether it has been seen. `arrange` pins tabs, sorts them into named groups with headers, adds a one-line note per tab, and sets an inbox group where new waiting tabs arrive. `close` closes tabs by id, and closing a waiting tab needs `--force`, which cancels its client.
+- **Slots, display tabs and groups on open.** `--slot <name>` gives a session one stable tab that later opens replace. `--display` returns `{"status":"shown"}` once the page loads instead of waiting for a result. `--group <label>` places a new tab under a group.
+- **Live tabs.** `--live` (with `--slot`) keeps a tab attached. The page sends events with `Kit.live.send`, which print as `{"event":…}` lines, and receives updates from stdin or `hub update` through `Kit.live.on`. Live exchanges never complete the page.
+- Tabs can be dragged in the sidebar. A dragged tab stays where it was put across arrangements and reopens.
+- Explainer: `open.sh` honours `EXPLAINER_SLOT`, `EXPLAINER_DISPLAY` and `EXPLAINER_GROUP` when the running window supports them. `Kit.review` accepts `default: null`, so Apply stays disabled until a choice is picked.
+
+### Changed
+
+- Built with `-Osize`. The binary is about 530 KB, and the CI size budget is now 600 KB.
+- Reopening a display tab no longer plays a sound or bounces the Dock icon.
+
+### Upgrading
+
+- A shared window started by 0.5.x must be closed once. New clients that use slots, display tabs, groups or live tabs refuse to talk to an older window and say so.
+
 ## [0.5.4] — 2026-12-10
 
 ### Added
