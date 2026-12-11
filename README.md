@@ -97,8 +97,9 @@ Other patterns the skill handles out of the box: single-select from agent-found 
 
 A second bundled skill, [`skills/explainer`](skills/explainer/SKILL.md), makes the agent answer "explain X", "how does Y work", an investigation result or a decision with a **one-page visual explainer** instead of a wall of terminal text: the verdict first, one diagram or chart that carries the point, the evidence one click away. Pages open by `file://`, as a tab in the [shared window](#shared-window---tab), and can send the reader's answer back to the agent:
 
-- **`Kit.review`**: one card per decision, a preselected recommendation, evidence and notes, Apply / Cancel → `{action, decisions, notes}`.
+- **`Kit.review`**: one card per decision, a preselected recommendation, evidence and notes, an optional general comment, Apply / Cancel → `{action, decisions, notes, comment}`.
 - **`Kit.feedback`**: sign-off on a plan, draft or report. Approve / Request changes with a comment, optionally a comment box under every section → `{action, comment, comments}`.
+- **`Kit.reply`**: a reply box for read-only pages, so the reader can answer the session that opened the page → `{action:"reply", comment}`.
 
 <p align="center">
   <img src="media/explainer-review.png" alt="Explainer page: a storage-migration decision with a verdict pill, KPIs, a flow diagram and Kit.review cards with a running total" width="720">

@@ -272,5 +272,6 @@ Encoding rule: quantities go on position or length. Colour is for category or st
   - a "differences only" toggle
   - click-to-copy on IDs and commands
   - sticky headers
+- **A read-only page that waits for the window to close ends with `Kit.reply`**, so the reader can send a question or follow-up back. Leave it off display tabs (`EXPLAINER_DISPLAY=1`): they return right after load and nothing receives the reply. A `{action:"reply"}` result means: read `comment` and act on it.
 - **Sliders and toggles** only for a genuine "what if?" (a threshold, a price, a date range), set to the recommended value by default.
 - **No decorative animation**, no scroll effects, no entrance transitions.
