@@ -184,6 +184,7 @@ tfoot{font-weight:700;border-top:2px solid var(--axis)}
 .review-footer{position:sticky;margin-top:20px;z-index:5}
 .review-footer form{padding:10px 12px}.review-footer output{overflow-wrap:anywhere}
 .review-comment{flex:1 1 16em;min-width:0;font-size:13px;color:var(--ink2)}.review-comment textarea{margin-top:2px;font-size:15px;resize:vertical}
+@media(max-width:719px){.review-comment{flex-basis:100%;order:-1}}
 .glossary{display:grid;grid-template-columns:minmax(80px,max-content) 1fr;gap:8px 20px;margin:0}
 .glossary dt{font-weight:600}.glossary dd{margin:0;color:var(--ink2)}
 .term{text-decoration:underline dotted;text-underline-offset:3px;cursor:help;position:relative;font-style:normal}
