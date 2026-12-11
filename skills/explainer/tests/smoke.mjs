@@ -115,12 +115,13 @@ for(const bridge of [false,true]){
   check(cards[1].hidden,'one-at-a-time starts at first card');review.querySelector('[data-next]').click();check(cards[0].hidden && !cards[1].hidden,'next card');check(review.querySelector('.review-nav span').textContent==='Item 2 of 2','counter updates');review.querySelector('[data-prev]').click();
   check(cards[0].querySelector('input[value=remove]').checked && cards[0].querySelector('.rec').textContent==='Recommended','default remains checked and recommended');
   check(!review.querySelector('button[type=submit]').disabled,'defaults allow Apply immediately');
-  const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';
+  const keep=cards[0].querySelector('input[value="keep-one"]');keep.checked=true;keep.dispatchEvent(new w.Event('change',{bubbles:true}));cards[0].querySelector('textarea').value='  Keep offline for travel  ';review.querySelector('textarea[data-comment]').value='  Do the SSD check first  ';
   check(review.querySelector('.review-total').textContent==='Will free 37.0 GB','weighted running total updates');check(cards[1].querySelector('input[value=remove]').disabled,'disabled action');
   submit(w,review);
   const applied=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review);
-  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''}});checks++;
-  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{}});checks++;
+  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''},comment:'Do the SSD check first'});checks++;
+  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{},comment:'Do the SSD check first'});checks++;
+  review.querySelector('textarea[data-comment]').value='   ';review.querySelector('[data-cancel]').click();check((bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review)).comment==='','blank review comment sends empty string');
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
@@ -137,7 +138,7 @@ for(const bridge of [false,true]){
     const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(!apply.disabled && !gated.querySelector('.review-total').textContent.includes('still need'),'explicit pick enables Apply');
     submit(w,gated);
-    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''}});checks++;
+    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''},comment:''});checks++;
   }
   const mixed=fixture(d);K.review(mixed,{oneAtATime:true,items:[
     {id:'preset',default:'keep',choices:[{value:'keep',label:'Keep'}]},
