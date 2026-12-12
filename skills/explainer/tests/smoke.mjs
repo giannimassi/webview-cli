@@ -252,3 +252,24 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
   console.log('PASS reply bar');
 }
+
+{
+  // SKILL.md's Kit cheat sheet must stay true to kit.js: every name exists, and the block runs as written.
+  const skill = await readFile(new URL('../SKILL.md', import.meta.url), 'utf8');
+  const section = skill.split(/^## Kit cheat sheet/m)[1]?.split(/^## /m)[0] || '';
+  const block = (section.match(/```js\n([\s\S]*?)```/) || [])[1] || '';
+  check(block.length > 0, 'SKILL.md has a Kit cheat sheet js block');
+  const names = [...new Set([...section.matchAll(/Kit\.(\w+)/g)].map(m=>m[1]))];
+  const errors = [], warnings = [], vc = new VirtualConsole();
+  vc.on('jsdomError', e=>errors.push(e)); vc.on('warn', s=>warnings.push(s)); vc.on('error', s=>errors.push(s));
+  const ids = [...new Set([...block.matchAll(/Kit\.\w+\('([\w-]+)'/g)].map(m=>m[1]))];
+  const dom = new JSDOM(`<main><h2>Heading</h2>${ids.map(id=>`<div id="${id}"></div>`).join('')}<dfn data-term="p95">p95</dfn></main>`, {runScripts:'outside-only', virtualConsole:vc});
+  dom.window.ResizeObserver = class { observe(){} disconnect(){} };
+  dom.window.eval(source);
+  const K = dom.window.Kit;
+  for (const name of names) check(typeof K[name] === 'function', `cheat sheet Kit.${name} exists in kit.js`);
+  dom.window.eval(block);
+  check(errors.length === 0 && warnings.length === 0, `cheat sheet runs cleanly: ${errors} ${warnings}`);
+  for (const id of ids) check(dom.window.document.getElementById(id).innerHTML.trim().length > 0, `cheat sheet renders #${id}`);
+  console.log(`PASS cheat sheet (${names.length} names, ${ids.length} components)`);
+}

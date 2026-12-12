@@ -5,6 +5,8 @@
 # Blocks until the page posts a result or its tab/window closes: run it in the background
 # (Claude Code: run_in_background), so the session wakes when the user acts.
 # Writes <dir>/result.json (one JSON line) and <dir>/stderr.log; prints the result on exit.
+# EXPLAINER_GROUP is also written to <dir>/.group before the page opens (removed when unset), so a tool
+# arranging the window can tell which group a waiting page asked for: the hub puts new waiting tabs in its inbox.
 # Exit codes are webview-cli's: 0 completed (page posted a payload), 1 closed or replaced, 2 timeout, 3 error.
 set -uo pipefail
 dir="$(cd "${1:?usage: open.sh <dir> [title] [width] [height]}" && pwd)" || exit 3
@@ -40,6 +42,7 @@ if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
 else
   args+=(--title "${title:-Explainer}" --width "$w" --height "$h")
 fi
+if [ -n "${EXPLAINER_GROUP:-}" ]; then printf '%s\n' "$EXPLAINER_GROUP" > "$dir/.group"; else rm -f "$dir/.group"; fi
 webview-cli "${args[@]}" > "$dir/result.json" 2> "$dir/stderr.log"
 rc=$?
 echo "exit=$rc result=$(cat "$dir/result.json")"
