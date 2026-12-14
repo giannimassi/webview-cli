@@ -31,6 +31,13 @@ precondition(hubLayout(order: ["a", "b", "p", "c"], arrangement: a, movedByUser:
 precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: [], fixed: [:]) == [.tab("a"), .tab("b")])
 precondition(hubInsertIndex(rows: [.tab("p"), .header("Needs you"), .tab("b")], inbox: "Needs you") == 2)
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: nil) == 1)
+// A waiting page that asked for a group keeps it on every reopen; otherwise it goes to the inbox.
+precondition(hubWaitingGroup(display: false, requested: "Waiting on others", inbox: "Needs you", movedByUser: false) == "Waiting on others")
+precondition(hubWaitingGroup(display: false, requested: nil, inbox: "Needs you", movedByUser: false) == "Needs you")
+precondition(hubWaitingGroup(display: false, requested: "", inbox: "Needs you", movedByUser: false) == "Needs you")
+precondition(hubWaitingGroup(display: true, requested: "Results", inbox: "Needs you", movedByUser: false) == nil)
+precondition(hubWaitingGroup(display: false, requested: "Results", inbox: "Needs you", movedByUser: true) == nil)
+precondition(hubWaitingGroup(display: false, requested: nil, inbox: nil, movedByUser: false) == nil)
 var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
 let noon = Date(timeIntervalSince1970: 1797249600) // 2026-12-14 12:00 UTC
 precondition(hubPublishedLabel(noon.addingTimeInterval(-3300), now: noon, calendar: utc) == "11:05")
