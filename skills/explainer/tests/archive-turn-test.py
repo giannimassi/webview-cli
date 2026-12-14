@@ -19,6 +19,12 @@ def run(d):
     check(r.returncode == 0, f"exit 0 (got {r.returncode}: {r.stderr})")
 
 
+def shown(d, stamp):
+    """What open.sh does after archiving: remember the page as shown and when."""
+    (d / ".shown.html").write_bytes((d / "index.html").read_bytes())
+    (d / ".opened").write_text(stamp + "\n")
+
+
 def turns(d):
     f = d / "turns" / "turns.js"
     if not f.exists():
@@ -37,14 +43,17 @@ with tempfile.TemporaryDirectory() as t:
     # (a) first open: nothing to archive
     run(d)
     check(not (d / "turns").exists(), "no archive before the page was ever opened")
-    (d / ".opened").write_text("2026-12-14T10:00:00Z\n")
+    shown(d, "2026-12-14T10:00:00Z")
     # (b) answered
     res = {"status": "completed", "data": {"action": "apply", "decisions": {"c": "a"}, "labels": {"c": "Shared 15 min"},
            "titles": {"c": "Cooldown"}, "notes": {"c": "only <b>if</b> \"cheap\""}, "comment": "ok"}}
     (d / "result.json").write_text(json.dumps(res) + "\n")
+    # the session rewrites the page before reopening: the archive must keep the page he SAW
+    (d / "index.html").write_text(PAGE.replace("Pick a cooldown", "Building your pick"))
     run(d)
     ts = turns(d)
     check(len(ts) == 1, "one turn archived")
+    check("Pick a cooldown" in (d / "turns" / "001" / "index.html").read_text(), "archived the page as shown, not the new one")
     t1 = ts[0]
     check(t1["n"] == 1 and t1["page"] == "turns/001/index.html", "numbering and page path")
     check(t1["status"] == "completed" and t1["action"] == "apply", "status and action")
@@ -58,15 +67,17 @@ with tempfile.TemporaryDirectory() as t:
     check('src="../../kit.js"' in arch and 'href="../../kit.css"' in arch, "kit paths rewritten")
     check('src="turns/turns.js"' not in arch, "archived copy does not load the live turns list")
     check((d / "turns" / "001" / "result.json").exists(), "result archived")
-    # (c) same bytes again: no new turn
+    # (c) open.sh ran again before he saw anything new: no duplicate turn
     run(d)
     check(len(turns(d)) == 1, "identical reopen adds no turn")
     # (d) garbage result: archived as unknown, no failure
-    (d / "index.html").write_text(PAGE.replace("Pick a cooldown", "Second page"))
+    shown(d, "2026-12-14T11:00:00Z")  # "Building your pick" shown
     (d / "result.json").write_text("garbage")
+    (d / "index.html").write_text(PAGE.replace("Pick a cooldown", "Third page"))
     run(d)
     ts = turns(d)
     check(len(ts) == 2 and ts[1]["status"] == "unknown" and ts[1]["n"] == 2, "garbage result archived as unknown")
+    check(ts[1]["title"] == "Building your pick" and ts[1]["openedAt"] == "2026-12-14T11:00:00Z", "second turn is the second page shown")
     check(ts[1]["page"] == "turns/002/index.html", "second turn path")
 
 print(f"PASS: archive-turn ({checks} checks)")

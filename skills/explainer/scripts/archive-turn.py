@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """archive-turn.py <dir>: before a page is reopened, keep its previous turn.
 
-Copies <dir>/index.html and <dir>/result.json into <dir>/turns/NNN/ and rewrites
-<dir>/turns/turns.js (window.TURNS=[...]) for Kit.turns. Runs only when the page was
-opened before (<dir>/.opened exists), skips a turn identical to the newest one, and
+Copies the page as it was last shown (<dir>/.shown.html, written by open.sh) and
+<dir>/result.json into <dir>/turns/NNN/ and rewrites <dir>/turns/turns.js
+(window.TURNS=[...]) for Kit.turns. Runs only when the page was shown before, skips a
+turn identical to the newest one, and
 never fails the open: errors go to stderr and the exit code stays 0.
 """
 import html, json, os, re, shutil, sys
@@ -58,9 +59,11 @@ def rewrite_assets(page):
 
 
 def main(d):
+    # The page as it was shown: open.sh copies index.html to .shown.html at each open. The session
+    # has usually rewritten index.html by now, so index.html is the NEXT page, not the one answered.
     opened = d / ".opened"
-    page = read(d / "index.html")
-    if not opened.exists() or not page:
+    page = read(d / ".shown.html")
+    if not page:
         return
     result = read(d / "result.json")
     tdir = d / "turns"
@@ -75,8 +78,8 @@ def main(d):
     (out / "source.html").write_bytes(page)
     (out / "index.html").write_bytes(rewrite_assets(page))
     (out / "result.json").write_bytes(result)
-    stamp = opened.read_text().strip() or datetime.fromtimestamp(
-        (d / "index.html").stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = (opened.read_text().strip() if opened.exists() else "") or datetime.fromtimestamp(
+        (d / ".shown.html").stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     (out / "opened").write_text(stamp + "\n")
     entries = []
     for p in sorted(x for x in tdir.glob("[0-9][0-9][0-9]") if x.is_dir()):
