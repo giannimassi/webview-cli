@@ -3654,6 +3654,14 @@ func hubPublishedLabel(_ date: Date, now: Date, calendar: Calendar = .current) -
     return format.string(from: date)
 }
 
+// Where a waiting tab goes when it is opened or reopened: the group its page asked for,
+// else the inbox. nil leaves it where it is (display tabs, tabs the user dragged).
+func hubWaitingGroup(display: Bool, requested: String?, inbox: String?, movedByUser: Bool) -> String? {
+    guard !display, !movedByUser else { return nil }
+    if let requested = requested, !requested.isEmpty { return requested }
+    return inbox
+}
+
 func hubInsertIndex(rows: [HubRow], inbox: String?) -> Int {
     guard let inbox = inbox, let index = rows.firstIndex(of: .header(inbox)) else { return rows.count }
     return index + 1
@@ -4152,9 +4160,13 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         tab.reopen(request, peer: peer, url: url)
         let silentDisplayReopen = !isNew && tab.display
         let id = hubTabID(tab.key)
-        if !tab.display, let inbox = arrangement?.inbox, !wasMovedByUser {
-            arrangement?.place(id, in: inbox, first: true)
-            tab.group = inbox
+        // A group the arrangement doesn't have would be created after Done; use the inbox then.
+        let requested = (request["group"] as? String).flatMap { group in
+            arrangement?.groups.contains(where: { $0.label == group }) == true ? group : nil }
+        if arrangement != nil, let target = hubWaitingGroup(display: tab.display, requested: requested,
+                                                             inbox: arrangement?.inbox, movedByUser: wasMovedByUser) {
+            arrangement?.place(id, in: target, first: true)
+            tab.group = target
             layout()
         } else if isNew, let group = tab.group,
                   arrangement?.groups.contains(where: { $0.label == group }) == true {

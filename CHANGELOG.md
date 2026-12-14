@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Shared window: a waiting tab opened or reopened with `--group` goes to that group when the arrangement has it, instead of always moving to the inbox. A status page reopened with `--group "Waiting on others"` no longer jumps into "Needs you".
+
 ## [0.6.3] — 2026-12-14
 
 ### Added
