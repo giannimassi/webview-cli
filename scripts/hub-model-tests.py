@@ -96,6 +96,8 @@ precondition(inbox.groups.allSatisfy { !$0.ids.contains("p") })
 var noInbox = HubArrangement(json: ["inbox": "Needs you", "groups": [["label": "Results", "ids": ["r"]], ["label": "Done", "ids": ["d"]]]])!
 noInbox.place("w", in: noInbox.inbox, first: true)
 precondition(noInbox.groups.map { $0.label } == ["Needs you", "Results", "Done"] && noInbox.groups[0].ids == ["w"])
+precondition(hubLayout(order: ["r", "d", "w"], arrangement: noInbox, movedByUser: [], fixed: [:])
+  == [.header("Needs you"), .tab("w"), .header("Results"), .tab("r"), .header("Done"), .tab("d")])
 noInbox.place("x", in: "Later")
 precondition(noInbox.groups.map { $0.label } == ["Needs you", "Results", "Done", "Later"])
 // Exact controller example, followed by arrival and waiting slot reopen.
