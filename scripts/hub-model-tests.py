@@ -31,6 +31,10 @@ precondition(hubLayout(order: ["a", "b", "p", "c"], arrangement: a, movedByUser:
 precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: [], fixed: [:]) == [.tab("a"), .tab("b")])
 precondition(hubInsertIndex(rows: [.tab("p"), .header("Needs you"), .tab("b")], inbox: "Needs you") == 2)
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: nil) == 1)
+var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+let noon = Date(timeIntervalSince1970: 1797249600) // 2026-12-14 12:00 UTC
+precondition(hubPublishedLabel(noon.addingTimeInterval(-3300), now: noon, calendar: utc) == "11:05")
+precondition(hubPublishedLabel(noon.addingTimeInterval(-2 * 86400), now: noon, calendar: utc) == "Dec 12 12:00")
 precondition(HubArrangement(json: ["groups": "nope"]) == nil)
 precondition(!hubSeen(selected: true, windowKey: false, windowVisible: true, miniaturized: false))
 precondition(!hubSeen(selected: true, windowKey: true, windowVisible: true, miniaturized: true))
