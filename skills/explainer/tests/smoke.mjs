@@ -264,6 +264,15 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   d6.window.ResizeObserver = class { observe(){} disconnect(){} }; d6.window.eval(source); d6.window.Kit.reply('r');
   check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
   console.log('PASS reply bar');
+  // Inside a frame (an archived page shown by Kit.turns) the kit must never post to the live tab.
+  const d7 = new JSDOM('<iframe></iframe>', {runScripts:'dangerously'});
+  const fw = d7.window.document.querySelector('iframe').contentWindow, framedMsgs=[];
+  fw.ResizeObserver = class { observe(){} disconnect(){} };
+  fw.webkit = {messageHandlers:Object.fromEntries(['ready','complete'].map(n=>[n,{postMessage:b=>framedMsgs.push(n)}]))};
+  fw.eval(source); fw.document.body.innerHTML='<div id="r"></div>'; fw.Kit.reply('r'); fw.Kit.ready();
+  fw.document.querySelector('#r textarea').value='hi'; fw.document.querySelector('#r form').dispatchEvent(new fw.Event('submit',{cancelable:true}));
+  check(framedMsgs.length===0, 'a framed page posts nothing');
+  console.log('PASS framed page is inert');
 }
 
 {

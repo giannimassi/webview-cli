@@ -7,7 +7,7 @@ Copies the page as it was last shown (<dir>/.shown.html, written by open.sh) and
 turn identical to the newest one, and
 never fails the open: errors go to stderr and the exit code stays 0.
 """
-import html, json, os, re, shutil, sys
+import html, json, os, re, sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +40,7 @@ def result_fields(raw):
 
 
 def text_of(fragment):
+    fragment = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", fragment)
     fragment = re.sub(r"(?i)</?(?:h[1-6]|p|div|li|ul|ol|br|section|tr|td|th)\b[^>]*>", " ", fragment)
     return " ".join(html.unescape(re.sub(r"<[^>]+>", "", fragment)).split())
 
@@ -54,7 +55,7 @@ def page_fields(page):
 def rewrite_assets(page):
     s = page.decode("utf-8", "replace")
     s = re.sub(r'(src|href)="(kit\.(?:js|css))"', r'\1="../../\2"', s)
-    s = re.sub(r'<script[^>]*src="turns/turns\.js"[^>]*>\s*</script>', "", s)
+    s = re.sub(r"""(?is)<script\b[^>]*\bsrc\s*=\s*["']?(?:\./)?turns/turns\.js["']?[^>]*>.*?</script\s*>""", "", s)
     return s.encode()
 
 
@@ -73,8 +74,14 @@ def main(d):
         if read(last / "source.html") == page and read(last / "result.json") == result:
             return
     n = int(existing[-1].name) + 1 if existing else 1
-    out = tdir / f"{n:03d}"
-    out.mkdir(parents=True, exist_ok=True)
+    tdir.mkdir(parents=True, exist_ok=True)
+    while True:  # two opens at once must not share a turn folder
+        out = tdir / f"{n:03d}"
+        try:
+            out.mkdir()
+            break
+        except FileExistsError:
+            n += 1
     (out / "source.html").write_bytes(page)
     (out / "index.html").write_bytes(rewrite_assets(page))
     (out / "result.json").write_bytes(result)

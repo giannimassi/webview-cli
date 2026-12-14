@@ -34,8 +34,8 @@ def turns(d):
     return json.loads(s[len("window.TURNS="):-1])
 
 
-PAGE = """<!doctype html><html><head><title>Pick a cooldown</title><link rel="stylesheet" href="kit.css"><script src="turns/turns.js"></script><script src="kit.js"></script></head>
-<body><section id="since"><h2>Since your last answer</h2><p>You picked <b>A</b>; I built it.</p></section></body></html>"""
+PAGE = """<!doctype html><html><head><title>Pick a cooldown</title><link rel="stylesheet" href="kit.css"><script src='turns/turns.js' defer></script><script src="kit.js"></script></head>
+<body><section id="since"><h2>Since your last answer</h2><p>You picked <b>A</b>; I built it.</p><script>var x=1</script></section></body></html>"""
 
 with tempfile.TemporaryDirectory() as t:
     d = Path(t)
@@ -65,19 +65,21 @@ with tempfile.TemporaryDirectory() as t:
     # (e) asset paths rewritten for the archived copy
     arch = (d / "turns" / "001" / "index.html").read_text()
     check('src="../../kit.js"' in arch and 'href="../../kit.css"' in arch, "kit paths rewritten")
-    check('src="turns/turns.js"' not in arch, "archived copy does not load the live turns list")
+    check('turns/turns.js' not in arch, "archived copy does not load the live turns list")
     check((d / "turns" / "001" / "result.json").exists(), "result archived")
     # (c) open.sh ran again before he saw anything new: no duplicate turn
     run(d)
     check(len(turns(d)) == 1, "identical reopen adds no turn")
+    (d / "turns" / "002").mkdir()  # a concurrent open already claimed 002
+
     # (d) garbage result: archived as unknown, no failure
     shown(d, "2026-12-14T11:00:00Z")  # "Building your pick" shown
     (d / "result.json").write_text("garbage")
     (d / "index.html").write_text(PAGE.replace("Pick a cooldown", "Third page"))
     run(d)
     ts = turns(d)
-    check(len(ts) == 2 and ts[1]["status"] == "unknown" and ts[1]["n"] == 2, "garbage result archived as unknown")
-    check(ts[1]["title"] == "Building your pick" and ts[1]["openedAt"] == "2026-12-14T11:00:00Z", "second turn is the second page shown")
-    check(ts[1]["page"] == "turns/002/index.html", "second turn path")
+    check(ts[-1]["status"] == "unknown" and ts[-1]["n"] == 3, "garbage result archived as unknown")
+    check(ts[-1]["title"] == "Building your pick" and ts[-1]["openedAt"] == "2026-12-14T11:00:00Z", "second turn is the second page shown")
+    check(ts[-1]["page"] == "turns/003/index.html", "a claimed turn folder is skipped, not overwritten")
 
 print(f"PASS: archive-turn ({checks} checks)")

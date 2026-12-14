@@ -48,7 +48,10 @@
     const y = lastY; e.target.blur(); if (scrollY !== y) scrollTo(0, y);
   }, true);
   const wk = window.webkit && window.webkit.messageHandlers;
+  // An archived page shown inside Kit.turns must never answer the live tab: inside a frame, nothing is posted.
+  const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })();
   const post = (name, body) => {
+    if (framed) return false;
     if (wk && wk[name]) { wk[name].postMessage(body); return true; }
     return false;
   };
@@ -337,7 +340,7 @@
 <div class="turn-body">${ids.map(id => `<div class="turn-row"><span class="turn-lbl">${esc((t.titles || {})[id] || id)}</span>${esc((t.labels || {})[id] || t.decisions[id])}</div>`).join('')}
 ${Object.entries(t.notes || {}).filter(([,v]) => String(v).trim()).map(([id,v]) => `<div class="turn-row"><span class="turn-lbl">Your note${ids.length > 1 ? ' (' + esc((t.titles || {})[id] || id) + ')' : ''}</span><span class="turn-note">${esc(v)}</span></div>`).join('')}
 ${String(t.comment || '').trim() ? `<div class="turn-row"><span class="turn-lbl">Your comment</span><span class="turn-note">${esc(t.comment)}</span></div>` : ''}
-<div class="turn-scroll"><iframe class="turn-frame" src="${esc(t.page)}" tabindex="-1" title="${esc(t.title)} as you saw it"></iframe></div>
+<div class="turn-scroll"><iframe class="turn-frame" src="${esc(t.page)}" tabindex="-1" inert title="${esc(t.title)} as you saw it"></iframe></div>
 <div class="turn-next"><span class="turn-lbl">What happened next</span>${esc(nextText)}${next && answered(next) ? ` <a href="#turn-${esc(next.n)}" data-open-turn="${esc(next.n)}">open that turn</a>` : ''}</div></div></details>`; };
     const open = list.filter(answered), rest = list.filter(t => !answered(t));
     el.innerHTML = `<h2>Earlier turns</h2>${open.map(row).join('')}${rest.length ? `<details class="turn muted"><summary><span class="turn-when"></span><span><span class="turn-title">${rest.length} version${rest.length > 1 ? 's' : ''} without an answer</span><span class="turn-pick">replaced or closed before you answered</span></span><span class="turn-chev" aria-hidden="true">▸</span></summary><div class="turn-body">${rest.map(t => `<div class="turn-row"><span class="turn-lbl">${esc(when(t.openedAt))}</span>${esc(t.title || 'Untitled page')}</div>`).join('')}</div></details>` : ''}`;
