@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Shared window: a new waiting tab whose inbox group the arrangement did not declare now creates that group at the top, not below the last group (it landed under "Done").
+
 ## [0.6.2] — 2026-12-12
 
 ### Changed

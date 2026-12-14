@@ -3528,7 +3528,10 @@ struct HubArrangement {
         pinned.removeAll { $0 == id }
         for index in groups.indices { groups[index].ids.removeAll { $0 == id } }
         guard let label = label else { return }
-        if !groups.contains(where: { $0.label == label }) { groups.append((label, [])) }
+        if !groups.contains(where: { $0.label == label }) {
+            // A missing inbox goes first: appended, it would sit below Done.
+            if label == inbox { groups.insert((label, []), at: 0) } else { groups.append((label, [])) }
+        }
         let index = groups.firstIndex { $0.label == label }!
         if first { groups[index].ids.insert(id, at: 0) }
         else { groups[index].ids.append(id) }
