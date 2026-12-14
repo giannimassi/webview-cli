@@ -3528,7 +3528,10 @@ struct HubArrangement {
         pinned.removeAll { $0 == id }
         for index in groups.indices { groups[index].ids.removeAll { $0 == id } }
         guard let label = label else { return }
-        if !groups.contains(where: { $0.label == label }) { groups.append((label, [])) }
+        if !groups.contains(where: { $0.label == label }) {
+            // A missing inbox goes first: appended, it would sit below Done.
+            if label == inbox { groups.insert((label, []), at: 0) } else { groups.append((label, [])) }
+        }
         let index = groups.firstIndex { $0.label == label }!
         if first { groups[index].ids.insert(id, at: 0) }
         else { groups[index].ids.append(id) }
@@ -3642,6 +3645,15 @@ func hubLayout(order: [String], arrangement: HubArrangement?, movedByUser: Set<S
     return rows
 }
 
+// "14:05" today, "Dec 12 14:05" on an earlier day, in the local time zone.
+func hubPublishedLabel(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+    let format = DateFormatter()
+    format.calendar = calendar; format.timeZone = calendar.timeZone
+    format.locale = Locale(identifier: "en_US_POSIX")
+    format.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "MMM d HH:mm"
+    return format.string(from: date)
+}
+
 func hubInsertIndex(rows: [HubRow], inbox: String?) -> Int {
     guard let inbox = inbox, let index = rows.firstIndex(of: .header(inbox)) else { return rows.count }
     return index + 1
@@ -3673,6 +3685,8 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     var anchor: HubAnchor?
     var seen = false
     let openedAt = Date()
+    // Last time a page was (re)published to this tab, shown in its row.
+    var publishedAt = Date()
     var updatedAt = Date()
     var status: HubTabStatus = .waiting {
         didSet { updatedAt = Date() }
@@ -3709,6 +3723,7 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
         finish("cancelled")
+        publishedAt = Date()
         display = request["display"] as? Bool ?? false
         live = request["live"] as? Bool ?? false
         if display { displayOpener = peer } else { self.peer = peer }
@@ -4021,7 +4036,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
                  "url": tab.url.absoluteString, "title": tab.title, "group": tab.group as Any? ?? NSNull(),
                  "pinned": arrangement?.pinned.contains(hubTabID(tab.key)) ?? false, "state": tab.status.rawValue, "seen": tab.seen, "display": tab.display,
                  "movedByUser": tab.movedByUser, "openedAt": date.string(from: tab.openedAt),
-                 "updatedAt": date.string(from: tab.updatedAt)]
+                 "updatedAt": date.string(from: tab.updatedAt), "publishedAt": date.string(from: tab.publishedAt)]
             }
             peer.reply(["type": "tabs", "selected": selected.map { hubTabID($0.key) } as Any? ?? NSNull(), "tabs": items])
         default: peer.finish("error", message: "Invalid open request")
@@ -4224,7 +4239,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
             return nil
         }
         let view = HubRowView()
-        view.sessionLabel.stringValue = tab.note ?? tab.session
+        view.sessionLabel.stringValue = (tab.note ?? tab.session) + " · " + hubPublishedLabel(tab.publishedAt, now: Date())
         view.hasNote = tab.note != nil
         let marker = tab.state.isEmpty ? (!tab.seen ? "● " : "") : tab.state + " · "
         view.titleLabel.stringValue = marker + tab.title

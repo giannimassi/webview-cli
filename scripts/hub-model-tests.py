@@ -31,6 +31,10 @@ precondition(hubLayout(order: ["a", "b", "p", "c"], arrangement: a, movedByUser:
 precondition(hubLayout(order: ["a", "b"], arrangement: nil, movedByUser: [], fixed: [:]) == [.tab("a"), .tab("b")])
 precondition(hubInsertIndex(rows: [.tab("p"), .header("Needs you"), .tab("b")], inbox: "Needs you") == 2)
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: nil) == 1)
+var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+let noon = Date(timeIntervalSince1970: 1797249600) // 2026-12-14 12:00 UTC
+precondition(hubPublishedLabel(noon.addingTimeInterval(-3300), now: noon, calendar: utc) == "11:05")
+precondition(hubPublishedLabel(noon.addingTimeInterval(-2 * 86400), now: noon, calendar: utc) == "Dec 12 12:00")
 precondition(HubArrangement(json: ["groups": "nope"]) == nil)
 precondition(!hubSeen(selected: true, windowKey: false, windowVisible: true, miniaturized: false))
 precondition(!hubSeen(selected: true, windowKey: true, windowVisible: true, miniaturized: true))
@@ -88,6 +92,14 @@ inbox.place("p", in: "Later")
 precondition(inbox.pinned.isEmpty && inbox.groups[1].ids == ["p"])
 inbox.place("p", in: nil)
 precondition(inbox.groups.allSatisfy { !$0.ids.contains("p") })
+// An inbox the arrangement never declared is created at the top, not after the last group.
+var noInbox = HubArrangement(json: ["inbox": "Needs you", "groups": [["label": "Results", "ids": ["r"]], ["label": "Done", "ids": ["d"]]]])!
+noInbox.place("w", in: noInbox.inbox, first: true)
+precondition(noInbox.groups.map { $0.label } == ["Needs you", "Results", "Done"] && noInbox.groups[0].ids == ["w"])
+precondition(hubLayout(order: ["r", "d", "w"], arrangement: noInbox, movedByUser: [], fixed: [:])
+  == [.header("Needs you"), .tab("w"), .header("Results"), .tab("r"), .header("Done"), .tab("d")])
+noInbox.place("x", in: "Later")
+precondition(noInbox.groups.map { $0.label } == ["Needs you", "Results", "Done", "Later"])
 // Exact controller example, followed by arrival and waiting slot reopen.
 var example = HubArrangement(json: ["pinned": ["c"], "inbox": "Needs you",
     "notes": ["b": "why"], "groups": [["label": "Needs you", "ids": ["b"]],
