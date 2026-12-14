@@ -5,6 +5,8 @@
 # Blocks until the page posts a result or its tab/window closes: run it in the background
 # (Claude Code: run_in_background), so the session wakes when the user acts.
 # Writes <dir>/result.json (one JSON line) and <dir>/stderr.log; prints the result on exit.
+# Before opening, the previous turn (index.html + result.json) is kept in <dir>/turns/NNN/ and listed in
+# <dir>/turns/turns.js, which Kit.turns renders; <dir>/.opened records when the page was last opened.
 # EXPLAINER_GROUP is also written to <dir>/.group before the page opens (removed when unset), so a tool
 # arranging the window can tell which group a waiting page asked for: the hub puts new waiting tabs in its inbox.
 # Exit codes are webview-cli's: 0 completed (page posted a payload), 1 closed or replaced, 2 timeout, 3 error.
@@ -43,6 +45,9 @@ else
   args+=(--title "${title:-Explainer}" --width "$w" --height "$h")
 fi
 if [ -n "${EXPLAINER_GROUP:-}" ]; then printf '%s\n' "$EXPLAINER_GROUP" > "$dir/.group"; else rm -f "$dir/.group"; fi
+# Keep the previous turn (page + answer) in $dir/turns/ for Kit.turns; never blocks the open.
+python3 -I "$(dirname "$0")/archive-turn.py" "$dir" || true
+date -u +%Y-%m-%dT%H:%M:%SZ > "$dir/.opened"
 webview-cli "${args[@]}" > "$dir/result.json" 2> "$dir/stderr.log"
 rc=$?
 echo "exit=$rc result=$(cat "$dir/result.json")"
