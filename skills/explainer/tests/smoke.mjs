@@ -10,13 +10,15 @@ const html = await readFile(new URL('gallery.html', root), 'utf8');
 const source = await readFile(new URL('kit.js', root), 'utf8');
 const css = await readFile(new URL('kit.css', root), 'utf8');
 const starter = await readFile(new URL('starter.html', root), 'utf8');
-const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','reply','glossary','live','ready'];
+const expected = ['kpis','flow','bars','line','timeline','options','table','waterfall','ledger','matrix','status','beforeAfter','steps','review','feedback','reply','turns','glossary','live','ready'];
 let checks = 0;
 const check = (condition, label) => {assert.ok(condition,label); checks++;};
 class OfflineResources extends ResourceLoader {
   fetch(url) {
     if (url === new URL('kit.js',root).href) return Promise.resolve(Buffer.from(source));
     if (url === new URL('kit.css',root).href) return Promise.resolve(Buffer.from(css));
+    // Kit.turns frames archived pages, and pages load turns/turns.js when a reopen has archived one: stub both.
+    if (url.startsWith(root.href) && /(\.html|\/turns\/turns\.js)$/.test(url)) {const p=Promise.resolve(Buffer.from(''));p.abort=()=>{};return p;}
     throw new Error('Unexpected resource: ' + url);
   }
 }
@@ -119,12 +121,23 @@ for(const bridge of [false,true]){
   check(review.querySelector('.review-total').textContent==='Will free 37.0 GB','weighted running total updates');check(cards[1].querySelector('input[value=remove]').disabled,'disabled action');
   submit(w,review);
   const applied=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review);
-  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''},comment:'Do the SSD check first'});checks++;
-  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{},comment:'Do the SSD check first'});checks++;
+  assert.deepEqual(applied,{action:'apply',decisions:{roadside:'keep-one',bouldering:'keep'},notes:{roadside:'Keep offline for travel',bouldering:''},comment:'Do the SSD check first',labels:{roadside:'Keep one local copy',bouldering:'Leave as is'},titles:{roadside:'DSCF1564.MOV',bouldering:'DSCF1576.MOV'}});checks++;
+  review.querySelector('[data-cancel]').click();assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review),{action:'cancel',decisions:{},notes:{},comment:'Do the SSD check first',labels:{},titles:{}});checks++;
   review.querySelector('textarea[data-comment]').value='   ';review.querySelector('[data-cancel]').click();check((bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(review)).comment==='','blank review comment sends empty string');
   const unweighted=fixture(d);K.review(unweighted,{items:[{id:'__proto__',title:'Unweighted',default:'keep',choices:[{value:'keep',label:'Keep'}]}]});check(unweighted.querySelector('.review-total').hidden,'no weights hides total');submit(w,unweighted);
   const special=bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(unweighted);check(Object.hasOwn(special.decisions,'__proto__'),'arbitrary item IDs retained');
   assert.throws(()=>K.review(fixture(d),{items:[{id:'x',choices:[{value:'no'}],default:'yes'}]}),/default/);checks++;
+  // Kit.turns: answered turns open in place, newest first; unanswered versions collapse into one row.
+  const turns=d.getElementById('turns'), rows=turns.querySelectorAll('details.turn:not(.muted)');
+  check(rows.length===2 && turns.querySelectorAll('details.turn.muted').length===1,'answered turns are rows, unanswered collapse');
+  check(rows[0].id==='turn-3' && rows[1].id==='turn-1','newest first');
+  check(rows[1].querySelector('summary').textContent.includes('you picked Keep one local copy · with a note'),'summary shows the pick and the note flag');
+  check(rows[1].querySelector('.turn-note').textContent==='Only until the trip edit is done','note verbatim');
+  check(rows[1].querySelector('iframe.turn-frame').getAttribute('src')==='starter.html','archived page in a view-only frame');
+  check(rows[1].querySelector('.turn-next').textContent.includes('kept one copy as asked'),'what happened next comes from the next turn');
+  const evilTurns=fixture(d);K.turns(evilTurns,[{n:1,openedAt:'x',title:'<img src=x onerror=1>',status:'completed',decisions:{a:'b'},labels:{a:'<b>B</b>'},titles:{a:'A'},notes:{a:'<b>x</b> "q"'},comment:'',since:'',page:'p.html'}]);
+  check(!evilTurns.querySelector('img,b') && evilTurns.querySelector('.turn-note').textContent==='<b>x</b> "q"','turns escape titles, labels and notes');
+  const none=fixture(d);K.turns(none,[]);check(none.hidden && !none.innerHTML,'no turns hides the section');
   for(const explicitNull of [true,false]){
     const gated=fixture(d), item={id:'deploy',title:'Deploy to production?',choices:[{value:'yes',label:'Deploy',weight:1},{value:'no',label:'Wait',weight:0}]};
     if(explicitNull)item.default=null;
@@ -138,7 +151,7 @@ for(const bridge of [false,true]){
     const pick=gated.querySelector('input[value=no]');pick.checked=true;pick.dispatchEvent(new w.Event('change',{bubbles:true}));
     check(!apply.disabled && !gated.querySelector('.review-total').textContent.includes('still need'),'explicit pick enables Apply');
     submit(w,gated);
-    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''},comment:''});checks++;
+    assert.deepEqual(bridge?plain(messages.filter(m=>m.name==='complete').at(-1).body):payload(gated),{action:'apply',decisions:{deploy:'no'},notes:{deploy:''},comment:'',labels:{deploy:'Wait'},titles:{deploy:'Deploy to production?'}});checks++;
   }
   const mixed=fixture(d);K.review(mixed,{oneAtATime:true,items:[
     {id:'preset',default:'keep',choices:[{value:'keep',label:'Keep'}]},
@@ -251,6 +264,15 @@ console.log(`PASS ${checks} assertions; no runtime errors; all ${expected.length
   d6.window.ResizeObserver = class { observe(){} disconnect(){} }; d6.window.eval(source); d6.window.Kit.reply('r');
   check(d6.window.document.querySelector('#r textarea').placeholder==='Reply to this session' && d6.window.document.querySelector('#r button.primary').textContent==='Send', 'reply defaults');
   console.log('PASS reply bar');
+  // Inside a frame (an archived page shown by Kit.turns) the kit must never post to the live tab.
+  const d7 = new JSDOM('<iframe></iframe>', {runScripts:'dangerously'});
+  const fw = d7.window.document.querySelector('iframe').contentWindow, framedMsgs=[];
+  fw.ResizeObserver = class { observe(){} disconnect(){} };
+  fw.webkit = {messageHandlers:Object.fromEntries(['ready','complete'].map(n=>[n,{postMessage:b=>framedMsgs.push(n)}]))};
+  fw.eval(source); fw.document.body.innerHTML='<div id="r"></div>'; fw.Kit.reply('r'); fw.Kit.ready();
+  fw.document.querySelector('#r textarea').value='hi'; fw.document.querySelector('#r form').dispatchEvent(new fw.Event('submit',{cancelable:true}));
+  check(framedMsgs.length===0, 'a framed page posts nothing');
+  console.log('PASS framed page is inert');
 }
 
 {

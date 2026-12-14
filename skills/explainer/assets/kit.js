@@ -48,7 +48,10 @@
     const y = lastY; e.target.blur(); if (scrollY !== y) scrollTo(0, y);
   }, true);
   const wk = window.webkit && window.webkit.messageHandlers;
+  // An archived page shown inside Kit.turns must never answer the live tab: inside a frame, nothing is posted.
+  const framed = (() => { try { return window.top !== window; } catch (e) { return true; } })();
   const post = (name, body) => {
+    if (framed) return false;
     if (wk && wk[name]) { wk[name].postMessage(body); return true; }
     return false;
   };
@@ -258,9 +261,11 @@
       e.preventDefault(); if(apply.disabled)return;
       const decisions=Object.create(null),notes=Object.create(null);
       cards.forEach((card,i)=>{decisions[data.items[i].id]=card.querySelector('input:checked').value;notes[data.items[i].id]=card.querySelector('textarea').value.trim();});
-      send({action:'apply',decisions,notes,comment:comment()});
+      const labels=Object.create(null),titles=Object.create(null);
+      data.items.forEach(item=>{titles[item.id]=String(item.title==null?'':item.title);const c=item.choices.find(c=>String(c.value)===decisions[item.id]);labels[item.id]=String(c&&c.label!=null?c.label:decisions[item.id]);});
+      send({action:'apply',decisions,notes,comment:comment(),labels,titles});
     });
-    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel',decisions:{},notes:{},comment:comment()}));
+    el.querySelector('[data-cancel]').addEventListener('click',()=>send({action:'cancel',decisions:{},notes:{},comment:comment(),labels:{},titles:{}}));
     if(data.oneAtATime){let index=0; const nav=el.querySelector('.review-nav');
       const show=()=>{cards.forEach((c,i)=>{c.hidden=i!==index;});nav.querySelector('span').textContent=cards.length?`Item ${index+1} of ${cards.length}`:'Item 0 of 0';nav.querySelector('[data-prev]').disabled=index===0;nav.querySelector('[data-next]').disabled=index>=cards.length-1;};
       nav.querySelector('[data-prev]').addEventListener('click',()=>{index--;show();});
@@ -313,6 +318,36 @@
   };
 
   /* Glossary: immediate CSS tooltips on hover. Terms are NOT made tabbable: WKWebView focuses a tabbable element when the window activates and scrolls the page to it. */
+  /* Turns: a page's earlier turns (from turns/turns.js, written by open.sh), newest first. An answered turn
+     opens in place: the reader's decision and note verbatim, the page as they saw it (view-only: a click inside
+     must not answer this tab), and what happened next. Unanswered versions collapse into one row. */
+  Kit.turns = (el, turns = window.TURNS || []) => {
+    el = elOf(el); const list = (Array.isArray(turns) ? turns : []).slice().sort((a,b)=>b.n-a.n);
+    if (!list.length) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    const when = iso => { const d = new Date(iso); if (isNaN(d)) return ''; const now = new Date(), hm = d.toTimeString().slice(0,5);
+      return d.toDateString() === now.toDateString() ? hm : d.toLocaleDateString('en-US',{month:'short',day:'numeric'}) + ' ' + hm; };
+    const answered = t => t.status === 'completed';
+    const hasNote = t => Object.values(t.notes || {}).some(v => String(v).trim()) || String(t.comment || '').trim();
+    const picked = t => { const ids = Object.keys(t.decisions || {});
+      if (!ids.length) return t.action === 'reply' ? 'you replied' : t.action ? 'you chose ' + t.action : 'you answered';
+      return 'you picked ' + ids.map(id => (t.labels || {})[id] || t.decisions[id]).join(' · '); };
+    const nowSince = (document.getElementById('since') || {}).textContent || '';
+    const newer = new Map(); list.forEach((t,i) => newer.set(t.n, i ? list[i-1] : null));
+    const row = t => { const next = newer.get(t.n), nextText = (next ? next.since : nowSince.replace(/\s+/g,' ').trim()) || 'Nothing yet.';
+      const ids = Object.keys(t.decisions || {});
+      return `<details class="turn" id="turn-${esc(t.n)}"><summary><span class="turn-when">${esc(when(t.openedAt))}</span><span><span class="turn-title">${esc(t.title || 'Untitled page')}</span><span class="turn-pick">${esc(picked(t))}${hasNote(t) ? ' · with a note' : ''}</span></span><span class="turn-chev" aria-hidden="true">▸</span></summary>
+<div class="turn-body">${ids.map(id => `<div class="turn-row"><span class="turn-lbl">${esc((t.titles || {})[id] || id)}</span>${esc((t.labels || {})[id] || t.decisions[id])}</div>`).join('')}
+${Object.entries(t.notes || {}).filter(([,v]) => String(v).trim()).map(([id,v]) => `<div class="turn-row"><span class="turn-lbl">Your note${ids.length > 1 ? ' (' + esc((t.titles || {})[id] || id) + ')' : ''}</span><span class="turn-note">${esc(v)}</span></div>`).join('')}
+${String(t.comment || '').trim() ? `<div class="turn-row"><span class="turn-lbl">Your comment</span><span class="turn-note">${esc(t.comment)}</span></div>` : ''}
+<div class="turn-scroll"><iframe class="turn-frame" src="${esc(t.page)}" tabindex="-1" inert title="${esc(t.title)} as you saw it"></iframe></div>
+<div class="turn-next"><span class="turn-lbl">What happened next</span>${esc(nextText)}${next && answered(next) ? ` <a href="#turn-${esc(next.n)}" data-open-turn="${esc(next.n)}">open that turn</a>` : ''}</div></div></details>`; };
+    const open = list.filter(answered), rest = list.filter(t => !answered(t));
+    el.innerHTML = `<h2>Earlier turns</h2>${open.map(row).join('')}${rest.length ? `<details class="turn muted"><summary><span class="turn-when"></span><span><span class="turn-title">${rest.length} version${rest.length > 1 ? 's' : ''} without an answer</span><span class="turn-pick">replaced or closed before you answered</span></span><span class="turn-chev" aria-hidden="true">▸</span></summary><div class="turn-body">${rest.map(t => `<div class="turn-row"><span class="turn-lbl">${esc(when(t.openedAt))}</span>${esc(t.title || 'Untitled page')}</div>`).join('')}</div></details>` : ''}`;
+    el.addEventListener('click', e => { const a = e.target.closest('[data-open-turn]'); if (!a) return; e.preventDefault();
+      const d = el.querySelector('#turn-' + Number(a.dataset.openTurn)); if (d) { d.open = true; d.scrollIntoView({block:'start'}); } });
+  };
+
   Kit.glossary = (el,data) => {
     el=elOf(el); el.innerHTML=`<dl class="glossary">${Object.entries(data).map(([term,definition])=>`<dt>${esc(term)}</dt><dd>${esc(definition)}</dd>`).join('')}</dl>`;
     document.querySelectorAll('dfn[data-term], abbr').forEach(node=>{

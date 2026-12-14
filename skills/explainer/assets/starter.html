@@ -6,7 +6,7 @@
 <!-- REPLACE: page title. Keep both relative asset links. -->
 <title>Your finding</title>
 <link rel="stylesheet" href="kit.css">
-<script src="kit.js"></script>
+<script src="turns/turns.js"></script><script src="kit.js"></script>
 </head>
 <body>
 <main class="wrap">
@@ -32,6 +32,8 @@
 <details><summary>Evidence and assumptions</summary>
   <p>Source: … · Observed: … · Scope: …</p>
 </details>
+<!-- Earlier turns of this page (filled by open.sh on reopen; hidden when there are none). -->
+<section id="turns"></section>
 </main>
 <script>
 // REPLACE: inline data only. Ordinary strings are escaped; html fields are trusted markup.
@@ -48,6 +50,7 @@ const DATA = {
 Kit.kpis('kpis', DATA.kpis);
 Kit.flow('picture', DATA.flow);
 Kit.options('options', DATA.options);
+Kit.turns('turns');
 Kit.ready();
 </script>
 </body>
