@@ -116,7 +116,9 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
 
-**Iterating:** patch the page (step 5) and run open.sh again: it replaces the tab.
+**Iterating:** patch the page (step 5) and run open.sh again: it replaces the tab. open.sh first keeps the previous page and its answer in `turns/`, and `Kit.turns` lists them, so iterate in the same folder for the same thread; a new folder loses the history.
+
+**Reopening after the reader answered:** the page opens with `<section id="since"><h2>Since your last answer</h2>…</section>`. It states the pick, quotes any note or comment verbatim, says how you read it (a note often narrows or changes the pick), and says what you did. The page ends with `<section id="turns"></section>` and `Kit.turns('turns')` (the starter has both), so the reader can open each earlier turn: the decision, the note, the page as it was, and what happened next. The `since` text becomes that "what happened next" line.
 
 ### Slots, display and groups
 
@@ -160,9 +162,13 @@ Kit.review('r', {items:[{id:'pr-1', title:'Merge repo#1', subtitle:'CI green', i
     choices:[{value:'merge', label:'Merge', hint:'ships today', weight:1}, {value:'hold', label:'Hold', weight:0}],
     default:null, disabled:[]}],  // default: a choice value to preselect; null/absent = Apply needs a pick
   oneAtATime:false, unit:' PRs'});  // weight + unit: running total in the footer
-// -> {action:'apply'|'cancel', decisions:{id:'value'}, notes:{id:'text'}, comment:''}; values come back as strings
+// -> {action:'apply'|'cancel', decisions:{id:'value'}, notes:{id:'text'}, comment:'', labels:{id:'chosen label'}, titles:{id:'item title'}}; values come back as strings
 Kit.feedback('fb', {sections:true});  // -> {action:'approve'|'changes', comment, comments:{heading:text}}
 Kit.reply('rp', {placeholder:'Reply to this session', label:'Send'});  // -> {action:'reply', comment}
+Kit.turns('tn');  // data defaults to window.TURNS from turns/turns.js (open.sh writes it); hidden when empty. One entry:
+Kit.turns('tn', [{n:1, openedAt:'2026-12-14T10:00:00Z', title:'Pick a cooldown', status:'completed', action:'apply',
+  decisions:{c:'a'}, labels:{c:'Shared 15 min'}, titles:{c:'Cooldown'}, notes:{c:'only if cheap'}, comment:'',
+  since:'', page:'turns/001/index.html'}]);  // status: completed|cancelled|unknown; since: that page's #since text
 Kit.glossary('g', {'p95':'95th percentile latency'});  // also arms every <dfn data-term="p95">
 Kit.ready();  // last line: shot.sh reports ready: yes
 ```
