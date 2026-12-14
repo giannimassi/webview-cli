@@ -7,6 +7,7 @@ All notable changes to webview-cli. Format follows [Keep a Changelog](https://ke
 ### Added
 
 - Explainer: pages keep their history. Before reopening a page, `open.sh` keeps the previous version and its answer in `turns/NNN/` and lists them in `turns/turns.js`. `Kit.turns` shows them as collapsible rows: the decision, the note verbatim, the page as it was shown (view-only) and what happened next. The starter page includes it, and SKILL.md asks for a "Since your last answer" section when a page is reopened after an answer.
+- Explainer: `open.sh` ignores `EXPLAINER_GROUP` on a page that asks something (`Kit.review` or `Kit.feedback`), so a question always lands in the window's inbox.
 - `Kit.review` payloads also carry `labels` (the chosen choice's label) and `titles` (each item's title).
 
 ## [0.6.4] — 2026-12-14

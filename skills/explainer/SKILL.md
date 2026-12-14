@@ -122,7 +122,7 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 
 ### Slots, display and groups
 
-With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab. Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot cancels its prior waiting client, so keep all pending questions on one page.
+With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab (ignored on pages with `Kit.review` or `Kit.feedback`: a question always goes to the inbox). Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot cancels its prior waiting client, so keep all pending questions on one page.
 open.sh also writes `EXPLAINER_GROUP` to `$D/.group` (removed when unset), so a tool arranging the window knows which group a waiting page asked for, even after the hub moved it to its inbox.
 
 ## Universal page skeleton

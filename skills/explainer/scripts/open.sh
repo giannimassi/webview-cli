@@ -24,6 +24,11 @@ if [ -z "$session" ]; then
   session="$(basename "$PWD")"; sid="${CLAUDE_CODE_SESSION_ID:-}"; [ -n "$sid" ] && session="$session ${sid:0:8}"
 fi
 
+# A page that asks the reader something belongs in the window's inbox: drop a requested group.
+if [ -n "${EXPLAINER_GROUP:-}" ] && grep -qE 'Kit\.(review|feedback)\(' "$dir/index.html" 2>/dev/null; then
+  echo "open.sh: ignoring EXPLAINER_GROUP=$EXPLAINER_GROUP: the page asks a question (Kit.review/Kit.feedback), so it goes to the inbox" >&2
+  unset EXPLAINER_GROUP
+fi
 args=(--url "file://$dir/index.html" --timeout 0)
 help="$(webview-cli --help 2>&1)"   # not piped into grep -q: SIGPIPE + pipefail would fail the check
 if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
