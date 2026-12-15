@@ -115,6 +115,7 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 - Read `comment` too (the footer's "Anything else?" box, `""` when empty). It can arrive on cancel as well, and it may change how the picks should be applied.
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
+- When a page explains work that waits on the reader (a plan, a design, a proposal), it is one `Kit.review` page in the session slot: the explanation first, every decision as a card, and a final Proceed card (`default: null`). Never a display-only tab (`EXPLAINER_DISPLAY=1`) for it: the reader can neither answer nor proceed from one.
 
 **Pages that name a PR:** read it right before opening the page (`gh pr view <n> --json state,mergeStateStatus,reviewDecision,statusCheckRollup`), never from memory. In Claude Code with a PR watcher installed, that read also has the watcher report merges and closes to the session, so the page can be reopened when they happen.
 
