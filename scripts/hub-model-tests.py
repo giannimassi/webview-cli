@@ -33,6 +33,15 @@ precondition(hubInsertIndex(rows: [.tab("p"), .header("Needs you"), .tab("b")], 
 precondition(hubInsertIndex(rows: [.tab("a")], inbox: nil) == 1)
 // A waiting page that asked for a group keeps it on every reopen; otherwise it goes to the inbox.
 precondition(hubWaitingGroup(display: false, requested: "Waiting on others", inbox: "Needs you", movedByUser: false) == "Waiting on others")
+// Subframes (Kit.turns shows archived pages in an iframe) may load file pages inside the tab's folder only.
+let tabPage = URL(string: "file:///p/2026-12-14-x/index.html")!
+precondition(hubSubframeAllowed(URL(string: "file:///p/2026-12-14-x/turns/001/index.html")!, page: tabPage))
+precondition(hubSubframeAllowed(URL(string: "file:///p/2026-12-14-x/other.html")!, page: tabPage))
+precondition(!hubSubframeAllowed(URL(string: "file:///p/2026-12-14-x/turns/../../secret.html")!, page: tabPage))
+precondition(!hubSubframeAllowed(URL(string: "file:///p/2026-12-14-xy/index.html")!, page: tabPage))
+precondition(!hubSubframeAllowed(URL(string: "file:///p/other/index.html")!, page: tabPage))
+precondition(!hubSubframeAllowed(URL(string: "https://example.com/")!, page: tabPage))
+precondition(!hubSubframeAllowed(URL(string: "file:///p/2026-12-14-x/a.html")!, page: URL(string: "https://example.com/index.html")!))
 precondition(hubWaitingGroup(display: false, requested: nil, inbox: "Needs you", movedByUser: false) == "Needs you")
 precondition(hubWaitingGroup(display: false, requested: "", inbox: "Needs you", movedByUser: false) == "Needs you")
 precondition(hubWaitingGroup(display: true, requested: "Results", inbox: "Needs you", movedByUser: false) == nil)

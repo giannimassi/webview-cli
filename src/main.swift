@@ -3671,6 +3671,15 @@ func hubSeen(selected: Bool, windowKey: Bool, windowVisible: Bool, miniaturized:
     selected && windowKey && windowVisible && !miniaturized
 }
 
+/// A subframe (an iframe, e.g. Kit.turns showing an archived page) may load a file page only from
+/// the tab's own folder, which is already the tab's read-access scope. Everything else stays cancelled.
+func hubSubframeAllowed(_ target: URL, page: URL) -> Bool {
+    guard target.isFileURL, page.isFileURL else { return false }
+    let folder = page.standardizedFileURL.deletingLastPathComponent().path
+    let path = target.standardizedFileURL.path
+    return path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+}
+
 // MARK: - Shared window tabs
 
 enum HubTabStatus: String {
@@ -3836,6 +3845,11 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let allowed = action.targetFrame?.isMainFrame == true &&
             (initial || (same && fragment && (action.request.httpMethod ?? "GET") == "GET" &&
                          (action.navigationType == .linkActivated || action.navigationType == .other)))
+        // Kit.turns frames archived pages from the tab's folder (turns/NNN/index.html).
+        let subframe = action.targetFrame.map { !$0.isMainFrame } ?? false
+        if subframe && (action.request.httpMethod ?? "GET") == "GET" && hubSubframeAllowed(target, page: url) {
+            decisionHandler(.allow); return
+        }
         if !allowed && action.navigationType == .linkActivated && ["http", "https"].contains(target.scheme?.lowercased() ?? "") {
             NSWorkspace.shared.open(target)
         }

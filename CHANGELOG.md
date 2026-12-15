@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Shared window: a tab may load file pages from its own folder in an iframe, so `Kit.turns` shows an archived page instead of a blank box. Every other subframe load is still cancelled.
+
 ## [0.6.5] — 2026-12-14
 
 ### Added
