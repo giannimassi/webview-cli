@@ -64,9 +64,11 @@ def main(d):
     # has usually rewritten index.html by now, so index.html is the NEXT page, not the one answered.
     opened = d / ".opened"
     page = read(d / ".shown.html")
-    if not page:
-        return
     result = read(d / "result.json")
+    if not page and result_fields(result)["status"] != "completed":
+        return  # nothing shown before and nothing answered: nothing to keep
+    # No .shown.html but an answer (a page first opened by an older open.sh, or a tab relaunched
+    # outside open.sh): keep the answer; the page it answered is unknown, so none is archived.
     tdir = d / "turns"
     existing = sorted(p for p in tdir.glob("[0-9][0-9][0-9]") if p.is_dir()) if tdir.exists() else []
     if existing:
@@ -82,17 +84,19 @@ def main(d):
             break
         except FileExistsError:
             n += 1
-    (out / "source.html").write_bytes(page)
-    (out / "index.html").write_bytes(rewrite_assets(page))
+    if page:
+        (out / "source.html").write_bytes(page)
+        (out / "index.html").write_bytes(rewrite_assets(page))
     (out / "result.json").write_bytes(result)
+    when = d / (".shown.html" if page else "result.json")
     stamp = (opened.read_text().strip() if opened.exists() else "") or datetime.fromtimestamp(
-        (d / ".shown.html").stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        when.stat().st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     (out / "opened").write_text(stamp + "\n")
     entries = []
     for p in sorted(x for x in tdir.glob("[0-9][0-9][0-9]") if x.is_dir()):
         title, since = page_fields(read(p / "source.html"))
         e = {"n": int(p.name), "openedAt": read(p / "opened").decode().strip(), "title": title,
-             **result_fields(read(p / "result.json")), "since": since, "page": f"turns/{p.name}/index.html"}
+             **result_fields(read(p / "result.json")), "since": since, "page": f"turns/{p.name}/index.html" if (p / "index.html").exists() else ""}
         entries.append(e)
     js = "window.TURNS=" + json.dumps(entries, ensure_ascii=False).replace("</", "<\\/") + ";\n"
     tmp = tdir / "turns.js.tmp"

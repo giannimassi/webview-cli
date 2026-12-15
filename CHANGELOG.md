@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Explainer page history: an answer given on a page that open.sh had not recorded as shown (first opened by an older open.sh, or relaunched outside open.sh) is now kept as a turn, marked as having no saved page. It used to be dropped at the next reopen.
+
 ## [0.6.6] — 2026-12-15
 
 ### Fixed

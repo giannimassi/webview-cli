@@ -82,4 +82,24 @@ with tempfile.TemporaryDirectory() as t:
     check(ts[-1]["title"] == "Building your pick" and ts[-1]["openedAt"] == "2026-12-14T11:00:00Z", "second turn is the second page shown")
     check(ts[-1]["page"] == "turns/003/index.html", "a claimed turn folder is skipped, not overwritten")
 
+# (f) answered before open.sh kept .shown.html (a page first opened by an older open.sh, or a
+# tab relaunched outside open.sh): the answer is kept even though the page it answered is not.
+with tempfile.TemporaryDirectory() as t:
+    d = Path(t)
+    (d / "index.html").write_text(PAGE.replace("Pick a cooldown", "Next page"))
+    (d / "result.json").write_text(json.dumps({"status": "completed", "data": {"action": "reply", "comment": "no news appear"}}))
+    run(d)
+    ts = turns(d)
+    check(len(ts) == 1 and ts[0]["comment"] == "no news appear", "answer without .shown.html is kept")
+    check(ts[0]["page"] == "" and not (d / "turns" / "001" / "index.html").exists(), "no page archived when the shown page is unknown")
+    check(ts[0]["openedAt"] != "", "openedAt falls back to the answer's time")
+    run(d)
+    check(len(turns(d)) == 1, "identical reopen adds no turn (no page)")
+with tempfile.TemporaryDirectory() as t:
+    d = Path(t)
+    (d / "index.html").write_text(PAGE)
+    (d / "result.json").write_text('{"status":"cancelled"}')
+    run(d)
+    check(turns(d) == [], "no .shown.html and no answer: nothing archived")
+
 print(f"PASS: archive-turn ({checks} checks)")
