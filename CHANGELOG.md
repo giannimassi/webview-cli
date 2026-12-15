@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Explainer skill: two standard cards, one for landing a PR (Merge / Merge and release / Hold, nothing preselected, PR read right before the page opens) and one to close a finished session from its Results page.
+
 ## [0.6.7] — 2026-12-15
 
 ### Fixed

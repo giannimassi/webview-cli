@@ -116,6 +116,10 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 - Before anything destructive, list the exact targets first.
 - A window's Apply click is the user's answer **to that page's question only**. It doesn't approve anything else.
 
+**Standard cards.** Two questions come up on almost every page; use these shapes so the reader sees the same card each time:
+- *A PR to land:* one card per PR, titled `Merge <repo>#<n> — "<PR title>"?`, evidence for CI, reviews and mergeability with the time you checked them, choices `merge` (Merge), `merge-release` (Merge and release to production, on repos that release separately) and `hold` (Hold), `default: null`. Read the PR right before opening the page (`gh pr view <n> --json state,mergeStateStatus,reviewDecision,statusCheckRollup`), never from memory. When you learn it merged or closed (a PR watcher, a later read), reopen the page without that card.
+- *Work that is finished:* a Results page ends with `{id:'session', title:'Close this session?', choices:[{value:'close', label:'Close it'}, {value:'keep', label:'Keep it open'}], default:'close'}`. On `close`, stop and don't reopen the page; whatever arranges the window can remove the session.
+
 **Iterating:** patch the page (step 5) and run open.sh again: it replaces the tab. open.sh first keeps the previous page and its answer in `turns/`, and `Kit.turns` lists them, so iterate in the same folder for the same thread; a new folder loses the history.
 
 **Reopening after the reader answered:** the page opens with `<section id="since"><h2>Since your last answer</h2>…</section>`. It states the pick, quotes any note or comment verbatim, says how you read it (a note often narrows or changes the pick), and says what you did. The page ends with `<section id="turns"></section>` and `Kit.turns('turns')` (the starter has both), so the reader can open each earlier turn: the decision, the note, the page as it was, and what happened next. The `since` text becomes that "what happened next" line.
