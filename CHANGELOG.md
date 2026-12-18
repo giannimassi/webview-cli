@@ -2,6 +2,13 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Shared window: a tab replaced by a newer open of the same slot or page now ends its waiting client with status `replaced` (still exit 1 for raw callers) instead of `cancelled`, so a replace can be told apart from the reader closing the tab.
+- Explainer: `open.sh` exits 0 for a replaced run, so a reopen no longer shows the earlier background command as failed. Each run writes to its own temp file and moves it into `result.json` only while it is still the folder's current run, so a replaced run can no longer write `{"status":"cancelled"}` over the file the new tab answers into. With a hub older than this release, a superseded run's `cancelled` is treated as a replace too.
+
 ## [0.6.9] — 2026-12-18
 
 ### Added

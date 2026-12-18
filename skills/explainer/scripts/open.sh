@@ -5,11 +5,15 @@
 # Blocks until the page posts a result or its tab/window closes: run it in the background
 # (Claude Code: run_in_background), so the session wakes when the user acts.
 # Writes <dir>/result.json (one JSON line) and <dir>/stderr.log; prints the result on exit.
+# result.json is empty while the page waits. Each run writes to its own temp file and moves it into
+# result.json only while it is still the folder's current run (<dir>/.run), so a superseded run never
+# touches the answer of the run that replaced it.
 # Before opening, the previous turn (index.html + result.json) is kept in <dir>/turns/NNN/ and listed in
 # <dir>/turns/turns.js, which Kit.turns renders; <dir>/.shown.html and <dir>/.opened record the page as last shown and when.
 # EXPLAINER_GROUP is also written to <dir>/.group before the page opens (removed when unset), so a tool
 # arranging the window can tell which group a waiting page asked for: the hub puts new waiting tabs in its inbox.
-# Exit codes are webview-cli's: 0 completed (page posted a payload), 1 closed or replaced, 2 timeout, 3 error.
+# Exit codes: 0 completed (page posted a payload), or replaced: a newer open of this folder took the tab
+# (prints {"status":"replaced"}, normal when iterating); 1 the reader closed the tab/window; 2 timeout; 3 error.
 set -uo pipefail
 dir="$(cd "${1:?usage: open.sh <dir> [title] [width] [height]}" && pwd)" || exit 3
 title="${2:-}"; w="${3:-1100}"; h="${4:-860}"
@@ -49,13 +53,40 @@ if [ "${EXPLAINER_WINDOW:-tab}" != single ] && [[ "$help" == *--tab* ]]; then
 else
   args+=(--title "${title:-Explainer}" --width "$w" --height "$h")
 fi
+# "Archive + claim" and "check + publish" each run under one lock, so a reopen and an answer can't interleave.
+lock(){ local n=0; until mkdir "$dir/.lock" 2>/dev/null; do n=$((n+1)); [ "$n" -ge 50 ] && { rm -rf "$dir/.lock"; n=0; }; sleep 0.1; done; }
+unlock(){ rmdir "$dir/.lock" 2>/dev/null || true; }
+lock
 if [ -n "${EXPLAINER_GROUP:-}" ]; then printf '%s\n' "$EXPLAINER_GROUP" > "$dir/.group"; else rm -f "$dir/.group"; fi
 # Keep the previous turn (page + answer) in $dir/turns/ for Kit.turns; never blocks the open.
 python3 -I "$(dirname "$0")/archive-turn.py" "$dir" || true
 cp "$dir/index.html" "$dir/.shown.html" 2>/dev/null || true
 date -u +%Y-%m-%dT%H:%M:%SZ > "$dir/.opened"
-webview-cli "${args[@]}" > "$dir/result.json" 2> "$dir/stderr.log"
+run="$$.$RANDOM.$(date +%s)"
+printf '%s\n' "$run" > "$dir/.run"
+: > "$dir/result.json"
+unlock
+out="$(mktemp "$dir/.result.XXXXXX")" && err="$(mktemp "$dir/.stderr.XXXXXX")" || exit 3
+chmod 644 "$out" "$err"
+webview-cli "${args[@]}" > "$out" 2> "$err"
 rc=$?
-echo "exit=$rc result=$(cat "$dir/result.json")"
-grep -h '\[js-error\]' "$dir/stderr.log" || true
+res="$(cat "$out")"
+grep -h '\[js-error\]' "$err" || true
+status="$(python3 -I -c 'import json,sys
+try: print(json.loads(sys.stdin.read()).get("status",""))
+except Exception: print("")' < "$out")"
+lock
+if [ "$(cat "$dir/.run" 2>/dev/null)" = "$run" ]; then
+  mv -f "$out" "$dir/result.json"; mv -f "$err" "$dir/stderr.log"; current=1
+else
+  rm -f "$out" "$err"; current=0
+fi
+unlock
+# A hub older than 0.6.10 reports a replace as "cancelled"; a newer run owning the folder means it was a replace.
+if [ "$status" = replaced ] || { [ "$current" = 0 ] && [ "$status" = cancelled ]; }; then
+  echo 'exit=0 result={"status":"replaced"} (a newer open of this page took the tab; result.json belongs to it)'
+  exit 0
+fi
+[ "$current" = 0 ] && echo "open.sh: a newer open of this page owns result.json; this run's result is only printed here" >&2
+echo "exit=$rc result=$res"
 exit $rc
