@@ -26,6 +26,7 @@ test: $(BINARY)
 	@node scripts/runtime-smoke.mjs || (echo "FAIL: runtime smoke (see above) — embedded JS functionally broken" && exit 1)
 	@node scripts/editor-runtime-smoke.mjs || (echo "FAIL: editor runtime smoke (see above) — editor JS functionally broken" && exit 1)
 	@bash skills/explainer/tests/open-group-test.sh
+	@bash skills/explainer/tests/outline-test.sh
 	@python3 -I skills/explainer/tests/archive-turn-test.py || (echo "FAIL: explainer archive-turn" && exit 1)
 	@node skills/explainer/tests/smoke.mjs || (echo "FAIL: explainer kit smoke (see above)" && exit 1)
 	@./$(BINARY) --help 2>&1 >/dev/null | head -1 | grep -q Usage && echo "PASS: --help prints usage to stderr" || (echo "FAIL: --help" && exit 1)

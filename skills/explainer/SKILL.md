@@ -92,7 +92,7 @@ Fix what you see: overlapping labels, clipped text, empty bands, a visual that d
 
 `ready: NO`, any `[js-error]` or a `syntax-error: index.html:<line>` line means the page is broken. Fix it before showing it.
 
-**Iterating** (fixes from the shot, or the user's "remove what we completed"): patch `index.html` with Edit (or a scripted replace) and re-run shot.sh. Write the whole file only when rewriting most of the page. Keep the same page; don't start a new one.
+**Iterating** (fixes from the shot, or the user's "remove what we completed"): patch `index.html` with Edit (or a scripted replace) and re-run shot.sh. Before a reopen, go through shot.sh's `sections` outline (see "Reopening after the reader answered"). Write the whole file only when rewriting most of the page. Keep the same page; don't start a new one.
 
 ### 6. Deliver
 Open the window in the background, in the same turn as the short chat reply:
@@ -127,6 +127,8 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 **Iterating:** patch the page (step 5) and run open.sh again: it replaces the tab. open.sh first keeps the previous page and its answer in `turns/`, and `Kit.turns` lists them, so iterate in the same folder for the same thread; a new folder loses the history.
 
 **Reopening after the reader answered:** the page opens with `<section id="since"><h2>Since your last answer</h2>…</section>`. It states the pick, quotes any note or comment verbatim, says how you read it (a note often narrows or changes the pick), and says what you did. The page ends with `<section id="turns"></section>` and `Kit.turns('turns')` (the starter has both), so the reader can open each earlier turn: the decision, the note, the page as it was, and what happened next. The `since` text becomes that "what happened next" line.
+
+**Every section, not just the ones you edited:** before each reopen, run shot.sh and go through every line of the `sections` outline it prints (each `<section id>` with its `<h2>`). Delete a section about work that is now done (a step the reader already took, a key already saved, a PR already merged), or rewrite it to the current state. A line marked `unchanged since the reader last saw it` is static text you did not touch since the last open: re-read it against the current state before the page ships. Sections filled by `Kit.*` calls are listed but never marked, so check their data in the script too. *(Gianni, 2026-12-18, PORTAL-684: a "Google: only the key is left" section survived seven reopens after the key was saved; "didn't we already do the google key??")*
 
 ### Slots, display and groups
 
