@@ -3516,7 +3516,7 @@ func runHubClient(_ config: Config) -> Never {
     } catch { fail(error.localizedDescription) }
 }
 
-let webviewCLIVersion = "0.6.11"
+let webviewCLIVersion = "0.6.12"
 
 final class HubPeer {
     let fd: Int32
