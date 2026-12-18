@@ -197,7 +197,7 @@ The full details are in `references/webview.md`.
 - Use `file://` only. `agent://` + stdin never worked.
 - No `alert`/`confirm`, no local `fetch`, Escape closes the window, and a plain link would navigate away (the kit guards links).
 - stderr `[js-error]` lines are the only debugger.
-- Exit codes: 0 completed with a payload or replaced by a newer open (`replaced`), 1 closed, 2 timeout, 3 load error. `result.json` is empty while a page waits and only ever holds the answer of the latest open.
+- Exit codes: 0 completed with a payload or replaced by a newer open (`replaced`), 1 closed, 2 timeout, 3 load error. `result.json` is empty while a page waits and only ever holds the answer of the latest open. If a background open.sh prints a `completed` result that `result.json` does not hold (answered just as you reopened), act on the printed one.
 
 ## Non-macOS or no webview-cli
 
