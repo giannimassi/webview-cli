@@ -6,16 +6,16 @@ here="$(cd "$(dirname "$0")" && pwd)"; open="$here/../scripts/open.sh"
 t="$(mktemp -d)"; trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$t"' EXIT
 mkdir -p "$t/bin" "$t/page"
 # Fake webview-cli: blocks until the test writes go.<open.sh pid> (the JSON line) and rc.<pid>.
-cat > "$t/bin/webview-cli" <<FAKE
-#!/bin/bash
-case "\$1" in
-  --help) echo "usage: --tab --slot --group --display"; exit 0 ;;
-  hub) echo '{"type":"version","version":"0.6.10"}'; exit 0 ;;
-esac
-touch "$t/started.\$PPID"
-while [ ! -f "$t/rc.\$PPID" ]; do sleep 0.05; done
-cat "$t/go.\$PPID"; exit "\$(cat "$t/rc.\$PPID")"
-FAKE
+# printf, not a heredoc: Homebrew bash 5.3 can block forever writing a heredoc through its pipe.
+printf '%s\n' '#!/bin/bash' \
+  'case "$1" in' \
+  '  --help) echo "usage: --tab --slot --group --display"; exit 0 ;;' \
+  "  hub) echo '{\"type\":\"version\",\"version\":\"0.6.10\"}'; exit 0 ;;" \
+  'esac' \
+  "t='$t'" \
+  'touch "$t/started.$PPID"' \
+  'while [ ! -f "$t/rc.$PPID" ]; do sleep 0.05; done' \
+  'cat "$t/go.$PPID"; exit "$(cat "$t/rc.$PPID")"' > "$t/bin/webview-cli"
 chmod +x "$t/bin/webview-cli"
 echo '<html><script>Kit.review("r",{items:[]})</script></html>' > "$t/page/index.html"
 fail(){ echo "FAIL: open.sh replace: $1"; exit 1; }

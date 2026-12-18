@@ -3926,6 +3926,9 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     var window: NSWindow?
     let table = NSTableView()
     let content = NSView()
+    var split: NSSplitView?
+    var sidebar: NSScrollView?
+    var sidebarWidth: CGFloat = 240
     var monitor: Any?
     var stopping = false
     var refreshing = false
@@ -3939,7 +3942,12 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         for (title, action, key) in [("Undo", "undo:", "z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")] {
             edit.submenu?.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
-        menu.addItem(edit); NSApp.mainMenu = menu
+        menu.addItem(edit)
+        let view = NSMenuItem(); view.submenu = NSMenu(title: "View")
+        let toggle = NSMenuItem(title: "Toggle Sidebar", action: #selector(toggleSidebar(_:)), keyEquivalent: "s")
+        toggle.keyEquivalentModifierMask = [.control, .command]; toggle.target = self
+        view.submenu?.addItem(toggle)
+        menu.addItem(view); NSApp.mainMenu = menu
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self else { return event }
             if event.keyCode == 53 { return nil }
@@ -3986,7 +3994,31 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         split.frame = w.contentView!.bounds
         split.autoresizingMask = [.width, .height]
         w.contentView = split; split.adjustSubviews(); split.setPosition(240, ofDividerAt: 0)
+        self.split = split; sidebar = scroll
+        // Titlebar button to fold the tab list, so one tab can fill the window.
+        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 36, height: 24))
+        button.bezelStyle = .texturedRounded; button.isBordered = false
+        button.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle Sidebar")
+        button.toolTip = "Hide or show the tab list (⌃⌘S)"
+        button.target = self; button.action = #selector(toggleSidebar(_:))
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = button; accessory.layoutAttribute = .leading
+        w.addTitlebarAccessoryViewController(accessory)
         window = w
+    }
+    @objc func toggleSidebar(_ sender: Any?) {
+        guard let split = split, let sidebar = sidebar else { return }
+        if sidebar.superview == nil {
+            split.insertArrangedSubview(sidebar, at: 0)
+            split.adjustSubviews()
+            split.setPosition(sidebarWidth, ofDividerAt: 0)
+        } else {
+            if sidebar.frame.width > 40 { sidebarWidth = sidebar.frame.width }
+            // Taking the list out of the split view (not hiding it) leaves no divider behind.
+            sidebar.removeFromSuperview()
+            split.adjustSubviews()
+        }
+        selected?.webView.frame = content.bounds
     }
     func acceptClients() {
         while true {
