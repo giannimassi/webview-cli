@@ -290,6 +290,7 @@ webview-cli hub list
 webview-cli hub arrange < arrangement.json
 webview-cli hub close <id>                 # refuses a waiting tab
 webview-cli hub close <id> --force         # cancels its waiting client
+webview-cli hub restart                    # new binary, same tabs, clients keep waiting
 ```
 
 `list` returns ids, sidebar order, selected tab, state and whether each tab has been
@@ -298,6 +299,16 @@ an inbox for fresh questions and sidebar notes. Human drags are respected until
 that tab is reopened. Control commands never launch the hub; without one, `list`
 returns an empty list and the other commands exit 1. No control command submits a
 result for the user. An older running hub must be closed once after upgrading.
+
+The window keeps its tabs across a restart. It saves them (with groups, pins, notes
+and the selection) to `tabs.json` in its directory and shows them again when the next
+hub starts. `hub restart` (or `kill -TERM` on the hub) leaves without answering any
+client; a waiting client reconnects for up to 60 seconds
+(`WEBVIEW_CLI_RECONNECT_SECONDS`) and is bound to the same tab without a reload.
+An answer given while the client is away is held and sent when it comes back; a
+tab whose client is gone after 90 seconds is marked detached. Closing the window
+or its last tab forgets the saved tabs. After `brew upgrade`, run `hub restart`
+from the new binary to move the window onto it.
 
 Live tabs keep the page open across exchanges:
 

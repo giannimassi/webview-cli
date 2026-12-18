@@ -476,7 +476,7 @@ Valid legacy open frames without `type` are still accepted.
 
 ```json
 {"type":"version"}
-{"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update"]}
+{"type":"version","version":"0.6.0","features":["slot","display","group","live","list","arrange","close","update","persist","restart"]}
 ```
 
 A client using any of `--slot`, `--display`, `--live`, or `--group` first sends the version
@@ -601,6 +601,7 @@ webview-cli hub list
 webview-cli hub arrange < arrangement.json
 webview-cli hub close <id>... [--force]
 webview-cli hub update <id> < update.json
+webview-cli hub restart
 ```
 
 These subcommands are parsed before other modes. Each sends one frame over one
@@ -627,3 +628,27 @@ produces error JSON and exits 3 with
 Unknown subcommands, bad arguments, or invalid stdin JSON print error JSON,
 exit 3, and print a usage line on stderr. These controller exit codes are separate
 from the tab-client result exit codes above.
+
+### Restart and saved tabs
+
+`hub restart` sends `{"type":"restart"}`; the hub replies `{"type":"restarting"}`,
+writes its tabs to `tabs.json` (mode 0600, atomic rename) and exits without sending
+a result to any client. SIGTERM, SIGINT and SIGHUP do the same. The command then waits
+for the startup lock, starts a hub from its own binary, and prints
+`{"type":"restarted","version":"<version>"}` once the socket accepts connections.
+It is the one hub command that starts a hub, and only when a window is open or
+`tabs.json` exists. A hub that does not know `restart` makes it exit 3.
+
+On start a hub restores `tabs.json` before accepting connections. Waiting tabs show
+"⌁ reconnecting"; display tabs come back shown; live and detached tabs come back
+detached. The hub saves `tabs.json` on every sidebar refresh and deletes it when the
+window closes or its last tab is closed.
+
+A tab client whose connection ends with no result reconnects (connect only, never
+spawning a hub) every 200 ms for up to `WEBVIEW_CLI_RECONNECT_SECONDS` (default 60),
+at most five times per run, and re-sends its open request with `"reattach": true`.
+For a restored tab with the same key, the hub binds the client without reloading,
+moving or announcing the tab. A reattach for an unknown key is a normal open. An
+answer clicked while no client is attached is held on the tab and delivered on
+reattach, or to the next open of that key; after 90 seconds without a client the tab
+is marked detached. Live clients do not reconnect.
