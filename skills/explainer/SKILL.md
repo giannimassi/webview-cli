@@ -101,7 +101,7 @@ Open the window in the background, in the same turn as the short chat reply:
 "$S/scripts/open.sh" "$D"     # Claude Code: Bash run_in_background: true
 ```
 
-With webview-cli 0.5 or later the page opens as a **tab in one shared window**, labelled with this session's name (from `EXPLAINER_SESSION`, the Claude Code job name, or the folder). Reopening the same page after editing it replaces its tab. When the user acts, the background command exits with the page's payload and you are notified: read `$D/result.json` and act on it. `EXPLAINER_WINDOW=single` forces a window of its own.
+With webview-cli 0.5 or later the page opens as a **tab in one shared window**, labelled with this session's name (from `EXPLAINER_SESSION`, the Claude Code job name, or the folder). Reopening the same page after editing it replaces its tab: the earlier background open.sh then exits 0 with `{"status":"replaced"}` and leaves `result.json` to the new run, so that completion is not an error and needs no action. When the user acts, the background command exits with the page's payload and you are notified: read `$D/result.json` and act on it. `EXPLAINER_WINDOW=single` forces a window of its own.
 
 The chat reply is 1–3 lines: what the window shows, the page path, anything that needs an answer. Don't restate the page in chat.
 
@@ -132,7 +132,7 @@ The chat reply is 1–3 lines: what the window shows, the page path, anything th
 
 ### Slots, display and groups
 
-With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab (ignored on pages with `Kit.review` or `Kit.feedback`: a question always goes to the inbox). Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot cancels its prior waiting client, so keep all pending questions on one page.
+With a 0.6+ shared window hub, `open.sh` accepts opt-ins: `EXPLAINER_SLOT` reuses a stable tab within the session, `EXPLAINER_DISPLAY=1` opens a display-only page and returns after load, and `EXPLAINER_GROUP` requests a group for a new tab (ignored on pages with `Kit.review` or `Kit.feedback`: a question always goes to the inbox). Unset means the old behaviour. Older binaries or running hubs ignore these vars with one stderr warning; close an older hub once after upgrading. Reusing a slot replaces its prior waiting client (it exits 0, status `replaced`), so keep all pending questions on one page.
 open.sh also writes `EXPLAINER_GROUP` to `$D/.group` (removed when unset), so a tool arranging the window knows which group a waiting page asked for, even after the hub moved it to its inbox.
 
 ## Universal page skeleton
@@ -197,7 +197,7 @@ The full details are in `references/webview.md`.
 - Use `file://` only. `agent://` + stdin never worked.
 - No `alert`/`confirm`, no local `fetch`, Escape closes the window, and a plain link would navigate away (the kit guards links).
 - stderr `[js-error]` lines are the only debugger.
-- Exit codes: 0 completed with a payload, 1 closed, 2 timeout, 3 load error.
+- Exit codes: 0 completed with a payload or replaced by a newer open (`replaced`), 1 closed, 2 timeout, 3 load error. `result.json` is empty while a page waits and only ever holds the answer of the latest open. If a background open.sh prints a `completed` result that `result.json` does not hold (answered just as you reopened), act on the printed one.
 
 ## Non-macOS or no webview-cli
 

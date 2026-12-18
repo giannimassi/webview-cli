@@ -222,7 +222,7 @@ func printUsage() {
       {"type":"load","resources":{"path.html":"<base64>","app.js":"<base64>"}}
       {"type":"close"}
 
-    Exit codes: 0=completed/shown, 1=cancelled, 2=timeout, 3=error
+    Exit codes: 0=completed/shown, 1=cancelled or replaced (status "replaced": a newer open took the tab), 2=timeout, 3=error
     """
     writeStderr(usage)
 }
@@ -3446,7 +3446,7 @@ func runHubClient(_ config: Config) -> Never {
                 continue
             }
             guard result["type"] as? String == "result", let status = result["status"] as? String,
-                  let code = ["completed": 0, "shown": 0, "cancelled": 1, "timeout": 2, "error": 3][status] else {
+                  let code = ["completed": 0, "shown": 0, "cancelled": 1, "replaced": 1, "timeout": 2, "error": 3][status] else {
                 fail("Hub disconnected without a valid result")
             }
             emitResult(status: status, data: result["data"], message: result["message"] as? String)
@@ -3739,7 +3739,8 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         }
     }
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
-        finish("cancelled")
+        // A newer open of this tab supersedes the waiting client: not a close by the reader.
+        finish("replaced")
         publishedAt = Date()
         display = request["display"] as? Bool ?? false
         live = request["live"] as? Bool ?? false

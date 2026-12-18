@@ -258,9 +258,9 @@ window.addEventListener('webview-cli:update',e=>{
                          (json.dumps({"type": "update", "data": {"safe": 'quoted " text'}}) + '\n').encode())
             equal(event(), {"type": "event", "data": {"echo": {"safe": 'quoted " text'}}})
             tab = next(t for t in tabs()["tabs"] if t["session"] == "live-edge")
-            # Reopen cancels the old attachment and resets live mode on a non-live reopen.
+            # Reopen replaces the old attachment and resets live mode on a non-live reopen.
             replacement = connect(dict(frame, live=False, url=url))
-            equal(event(), {"type": "result", "status": "cancelled"})
+            equal(event(), {"type": "result", "status": "replaced"})
             equal(stream.read(), b"")
             stream.close()
             conn.close()
@@ -268,7 +268,7 @@ window.addEventListener('webview-cli:update',e=>{
                   {"type": "error", "message": "not a live tab"})
             # Reattach live, then disconnect: detached tabs refuse controller updates.
             attached = connect(frame)
-            equal(read_reply(replacement), {"type": "result", "status": "cancelled"})
+            equal(read_reply(replacement), {"type": "result", "status": "replaced"})
             attached_stream = attached.makefile('rb')
             equal(json.loads(attached_stream.readline())["type"], "event")
             equal(json.loads(attached_stream.readline()), {"type": "event", "data": {"afterCap": True}})
@@ -339,7 +339,7 @@ window.addEventListener('webview-cli:update',e=>{
             clients.append(second)
             output, _ = first.communicate(timeout=5)
             equal(first.returncode, 1)
-            equal(json.loads(output), {"status": "cancelled"})
+            equal(json.loads(output), {"status": "replaced"})
             until(lambda: slot_tab()[0]["url"] == page_b.as_uri())
             current = slot_tab()[0]
             equal(len(slot_tab()), 1)
@@ -351,7 +351,7 @@ window.addEventListener('webview-cli:update',e=>{
             equal(current["group"], "Needs you")
             equal(current["title"], "Page B")
             equal(current["state"], "waiting")
-        case("slot URL replacement cancels waiter and retains id/order/group", slot_case)
+        case("slot URL replacement ends waiter as replaced and retains id/order/group", slot_case)
 
         def display_case():
             display_page = root / "display.html"
