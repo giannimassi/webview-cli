@@ -2,6 +2,14 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Shared window: tabs survive a restart. The hub saves its tabs, groups, pins, notes and selection to `tabs.json` and shows them again when it starts.
+- `webview-cli hub restart` moves the window onto the binary that runs it without closing tabs or cancelling waiting clients. SIGTERM, SIGINT and SIGHUP leave the same way.
+- Tab clients reconnect after a restart (up to 60 s, `WEBVIEW_CLI_RECONNECT_SECONDS`) and are bound to the same tab without a reload. An answer clicked meanwhile is held and delivered when the client returns.
+
 ## [0.6.11] — 2026-12-18
 
 ### Added

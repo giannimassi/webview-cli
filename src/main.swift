@@ -3265,14 +3265,14 @@ func hubReadLine(_ fd: Int32) -> [String: Any]? {
 func runHubCommand(_ args: [String]) -> Never {
     func fail(_ message: String, usage: Bool = false) -> Never {
         emitResult(status: "error", message: message)
-        if usage { writeStderr("Usage: webview-cli hub version|list|arrange|close <id>... [--force]|update <id>") }
+        if usage { writeStderr("Usage: webview-cli hub version|list|arrange|close <id>... [--force]|update <id>|restart") }
         exit(3)
     }
     guard let command = args.first else { fail("Missing hub subcommand", usage: true) }
     let rest = Array(args.dropFirst())
     var request: [String: Any] = ["type": command]
     switch command {
-    case "version", "list", "arrange":
+    case "version", "list", "arrange", "restart":
         guard rest.isEmpty else { fail("Unexpected hub arguments", usage: true) }
     case "close":
         let ids = rest.filter { $0 != "--force" }
@@ -3294,6 +3294,7 @@ func runHubCommand(_ args: [String]) -> Never {
             request = object; request["type"] = "arrange"
         } else { request["data"] = json }
     }
+    if command == "restart" { runHubRestart() }
     do {
         let dir = try hubDirectory()
         let fd = hubConnect(dir + "/hub.sock")
@@ -3318,6 +3319,55 @@ func runHubCommand(_ args: [String]) -> Never {
         writeStdout(line)
         exit(type == "error" ? 1 : 0)
     } catch { fail(error.localizedDescription) }
+}
+
+/// `hub restart`: the running hub saves its tabs and leaves without answering its clients; this
+/// binary then starts the next hub, which shows the saved tabs, and the clients reconnect to it.
+func runHubRestart() -> Never {
+    func fail(_ message: String, code: Int32 = 3) -> Never { emitResult(status: "error", message: message); exit(code) }
+    do {
+        let dir = try hubDirectory(), path = dir + "/hub.sock"
+        let fd = hubConnect(path)
+        if fd >= 0 {
+            var deadline = timeval(tv_sec: 5, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &deadline, socklen_t(MemoryLayout.size(ofValue: deadline)))
+            guard hubWrite(fd, ["type": "restart"]), let reply = hubReadLine(fd) else { close(fd); fail("Hub disconnected without a valid reply") }
+            close(fd)
+            guard reply["type"] as? String == "restarting" else {
+                fail("the shared window is running a webview-cli without restart; close the window once instead")
+            }
+            // The old hub unlinks its socket and releases the lock as it leaves.
+            var waited = 0
+            while waited < 50 {
+                let lock = hubLock(dir)
+                if lock >= 0 { close(lock); break }
+                usleep(100_000); waited += 1
+            }
+            guard waited < 50 else { fail("the old window did not exit within 5 seconds") }
+        } else if !FileManager.default.fileExists(atPath: dir + "/tabs.json") {
+            emitResult(status: "error", message: "no shared window is open"); exit(1)
+        }
+        let lock = hubLock(dir)
+        if lock >= 0 { if hubConnect(path) < 0 { unlink(path) }; close(lock); try spawnHub(dir) }
+        for _ in 0..<100 {
+            let next = hubConnect(path)
+            if next >= 0 { close(next); writeStdout("{\"type\":\"restarted\",\"version\":\"\(webviewCLIVersion)\"}"); exit(0) }
+            usleep(100_000)
+        }
+        fail("the new window did not start within 10 seconds; see \(dir)/hub.log")
+    } catch { fail(error.localizedDescription) }
+}
+
+/// Polls for a hub that a restart is bringing up. Connect only; WEBVIEW_CLI_RECONNECT_SECONDS (default 60).
+func hubReconnect(_ path: String) -> Int32? {
+    let seconds = Double(ProcessInfo.processInfo.environment["WEBVIEW_CLI_RECONNECT_SECONDS"] ?? "") ?? 60
+    let deadline = Date().addingTimeInterval(max(0, seconds))
+    while Date() < deadline {
+        let fd = hubConnect(path)
+        if fd >= 0 { return fd }
+        usleep(200_000)
+    }
+    return nil
 }
 
 func hubKey(session: String, url: URL) -> String {
@@ -3433,8 +3483,19 @@ func runHubClient(_ config: Config) -> Never {
             }
         }
         let reader = HubFrameReader(fd)
+        var reconnects = 0
         while true {
             let bytes = config.live ? reader.next() : hubReadFrame(fd)
+            // The hub went away without answering (a restart): wait for the next one and rebind to
+            // the same tab. Never spawn here: after an upgrade this binary may be gone or older.
+            if bytes == nil, !config.live, reconnects < 5, let next = hubReconnect(path) {
+                reconnects += 1
+                close(fd); fd = next
+                var again = request; again["reattach"] = true
+                guard hubWrite(fd, again) else { fail("Hub disconnected without a valid result") }
+                writeStderr("[reconnected] the shared window restarted; still waiting on the same tab")
+                continue
+            }
             guard let bytes = bytes,
                   let result = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any] else {
                 fail("Hub disconnected without a valid result")
@@ -3517,6 +3578,12 @@ struct HubArrangement {
                   let ids = group["ids"] as? [String] else { return nil }
             self.groups.append((label: label, ids: ids))
         }
+    }
+    var json: [String: Any] {
+        var out: [String: Any] = ["pinned": pinned, "notes": notes,
+                                  "groups": groups.map { ["label": $0.label, "ids": $0.ids] }]
+        out["inbox"] = inbox
+        return out
     }
     mutating func remove(_ id: String) {
         pinned.removeAll { $0 == id }
@@ -3710,6 +3777,10 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     var peer: HubPeer?
     var displayOpener: HubPeer?
+    // Restored from tabs.json after a hub restart, waiting for its client to reconnect.
+    var awaitingReattach = false
+    var heldAnswer: Any?
+    var graceTimer: Timer?
     var timer: Timer?
     var webView: WKWebView!
     var navigation: WKNavigation?
@@ -3741,6 +3812,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func reopen(_ request: [String: Any], peer: HubPeer, url: URL) {
         // A newer open of this tab supersedes the waiting client: not a close by the reader.
         finish("replaced")
+        // An answer given while this restored tab waited for its client goes to the new opener.
+        let held = heldAnswer; heldAnswer = nil; awaitingReattach = false
+        graceTimer?.invalidate(); graceTimer = nil
         publishedAt = Date()
         display = request["display"] as? Bool ?? false
         live = request["live"] as? Bool ?? false
@@ -3762,6 +3836,9 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 self?.finish("timeout"); self?.state = "⏱ timed out"; self?.hub?.refresh()
             }
         }
+        if let held = held, !display {
+            finish("completed", data: held); state = "✓ sent"; banner = "Sent to \(session)"
+        }
     }
     func finish(_ status: String, data: Any? = nil, message: String? = nil) {
         pendingUpdates.removeAll()
@@ -3770,7 +3847,49 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         peer?.finish(status, data: data, message: message); peer = nil
         displayOpener?.finish(status, data: data, message: message); displayOpener = nil
     }
+    /// Shows a tab saved before a restart; no client is attached yet.
+    func restore(url: URL, status: HubTabStatus, grace: TimeInterval) {
+        self.url = url
+        self.status = status
+        state = status == .waiting ? "⌁ reconnecting" : (status == .detached ? "⌁ detached" : "")
+        acceptingMessages = false; allowInitialNavigation = true; pageLoaded = false
+        if url.isFileURL {
+            navigation = webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        } else {
+            navigation = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+        }
+        if status == .waiting {
+            awaitingReattach = true
+            graceTimer = Timer.scheduledTimer(withTimeInterval: grace, repeats: false) { [weak self] _ in
+                guard let self = self, self.peer == nil else { return }
+                self.awaitingReattach = false
+                self.state = "⌁ detached"; self.status = .detached
+                self.showBanner(self.heldAnswer == nil
+                    ? "This session is no longer listening: choices here will not be sent."
+                    : "This session did not come back after the restart: your answer was not delivered.")
+                self.hub?.refresh()
+            }
+        } else if status == .detached {
+            showBanner("This session is no longer listening: choices here will not be sent.")
+        }
+    }
+    /// Binds a reconnecting client to its restored tab without reloading the page.
+    func reattach(_ peer: HubPeer) {
+        if let old = self.peer, old !== peer { old.finish("replaced") }
+        graceTimer?.invalidate(); graceTimer = nil
+        awaitingReattach = false
+        self.peer = peer
+        if let held = heldAnswer {
+            heldAnswer = nil
+            finish("completed", data: held); state = "✓ sent"
+            showBanner("Sent to \(session)")
+        } else {
+            status = .waiting; state = ""
+            if !banner.isEmpty { banner = ""; webView.evaluateJavaScript("document.getElementById('__wvcli_status')?.remove()", completionHandler: nil) }
+        }
+    }
     func dispose() {
+        graceTimer?.invalidate(); graceTimer = nil
         finish("cancelled")
         titleObservation = nil
         webView.stopLoading()
@@ -3823,6 +3942,10 @@ final class HubTab: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                 writeStderr("[js-error] \(key) \(body["message"] ?? "") at \(body["url"] ?? ""):\(body["line"] ?? 0)")
             } else if display {
                 writeStderr("[ignored] \(key) complete on display tab")
+            } else if peer == nil && awaitingReattach && JSONSerialization.isValidJSONObject([message.body]) {
+                // The answer waits here until the session's client reconnects after the restart.
+                heldAnswer = message.body; state = "✓ held"
+                showBanner("Saved: sent to \(session) when it reconnects"); hub?.refresh()
             } else if peer != nil {
                 guard JSONSerialization.isValidJSONObject([message.body]) else {
                     finish("error", message: "page result is not valid JSON"); state = "error"
@@ -3966,11 +4089,14 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         }
         acceptSource = DispatchSource.makeReadSource(fileDescriptor: listener, queue: .main)
         acceptSource?.setEventHandler { [weak self] in self?.acceptClients() }
-        acceptSource?.resume()
+        // Restore once the app is running (web views loaded during launch never run their pages),
+        // and before accepting clients, so a reconnecting client finds its tab.
+        DispatchQueue.main.async { [weak self] in self?.restoreState(); self?.acceptSource?.resume() }
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler { [weak self] in self?.stop() }
+            // A signal is a restart or logout, not the reader closing tabs: keep them for the next hub.
+            source.setEventHandler { [weak self] in self?.exitForRestart() }
             source.resume(); signalSources.append(source)
         }
     }
@@ -4067,9 +4193,12 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         case "open": openTab(request, peer: peer)
         case "version":
             peer.reply(["type": "version", "version": webviewCLIVersion,
-                        "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update"]])
+                        "features": ["slot", "display", "group", "live", "list", "arrange", "close", "update", "persist", "restart"]])
         case "arrange": arrange(request, peer: peer)
         case "close": closeTabs(request, peer: peer)
+        case "restart":
+            peer.reply(["type": "restarting"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.exitForRestart() }
         case "update":
             guard let id = request["id"] as? String,
                   let tab = tabs.first(where: { hubTabID($0.key) == id }) else {
@@ -4192,6 +4321,13 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         if request["live"] as? Bool == true {
             guard request["display"] as? Bool != true else { peer.finish("error", message: "live cannot use display"); return }
         }
+        // A client whose hub restarted rebinds to its restored tab: no reload, no move, no sound.
+        if request["reattach"] as? Bool == true, request["display"] as? Bool != true, request["live"] as? Bool != true,
+           let existing = tabs.first(where: { $0.key == key }) {
+            existing.reattach(peer)
+            refresh()
+            return
+        }
         let fresh = window == nil
         if fresh { createWindow(request) }
         let tab: HubTab
@@ -4274,7 +4410,7 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     func windowDidDeminiaturize(_ notification: Notification) { markSelectedSeen(); refresh() }
     func refresh() {
         refreshing = true
-        defer { refreshing = false }
+        defer { refreshing = false; saveState() }
         table.reloadData()
         if let selected = selected, let index = rows.firstIndex(of: .tab(hubTabID(selected.key))) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
@@ -4360,6 +4496,8 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { stop(); return .terminateCancel }
     func stop() {
         guard !stopping else { return }; stopping = true
+        // The reader closed the window (or its last tab): nothing to bring back next time.
+        unlink(statePath)
         for tab in tabs { tab.dispose() }
         for peer in peers.values { peer.finish("cancelled") }
         acceptSource?.cancel(); close(listener)
@@ -4367,6 +4505,99 @@ final class HubCoordinator: NSObject, NSApplicationDelegate, NSWindowDelegate, N
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) {
             unlink(self.dir + "/hub.sock"); close(self.lock); exit(0)
         }
+        window?.orderOut(nil)
+    }
+    var statePath: String { dir + "/tabs.json" }
+    /// Writes the window's tabs so the next hub can show them again (atomic rename, 0600, hub dir only).
+    func saveState() {
+        guard !stopping, !restoring else { return }
+        let date = ISO8601DateFormatter()
+        date.timeZone = TimeZone(secondsFromGMT: 0)
+        let items: [[String: Any]] = tabs.map { tab in
+            var item: [String: Any] = ["session": tab.session, "url": tab.url.absoluteString, "title": tab.title,
+                                       "display": tab.display, "status": tab.status.rawValue, "seen": tab.seen,
+                                       "movedByUser": tab.movedByUser,
+                                       "openedAt": date.string(from: tab.openedAt), "publishedAt": date.string(from: tab.publishedAt)]
+            item["slot"] = tab.slot; item["group"] = tab.group
+            if tab.live { item["live"] = true }
+            if let section = tab.anchor { item["anchor"] = ["section": section.section as Any? ?? NSNull(), "offset": section.offset] }
+            return item
+        }
+        var state: [String: Any] = ["version": 1, "tabs": items]
+        state["selected"] = selected.map { hubTabID($0.key) }
+        state["arrangement"] = arrangement?.json
+        if let frame = window?.frame { state["frame"] = NSStringFromRect(frame) }
+        if let sidebar = sidebar { state["sidebar"] = ["width": sidebar.superview == nil ? sidebarWidth : sidebar.frame.width,
+                                                      "folded": sidebar.superview == nil] }
+        guard let data = try? JSONSerialization.data(withJSONObject: state) else { return }
+        let tmp = statePath + ".tmp"
+        let fd = Darwin.open(tmp, O_CREAT | O_TRUNC | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
+        close(fd)
+        if ok { rename(tmp, statePath) } else { unlink(tmp) }
+    }
+    var restoring = false
+    /// Shows the tabs the previous hub saved. Waiting tabs wait for their clients to reconnect.
+    func restoreState() {
+        guard let data = FileManager.default.contents(atPath: statePath),
+              let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = state["tabs"] as? [[String: Any]], !items.isEmpty else { return }
+        restoring = true
+        defer { restoring = false }
+        var request: [String: Any] = [:]
+        if let frame = state["frame"] as? String {
+            let rect = NSRectFromString(frame)
+            request["width"] = Int(rect.width); request["height"] = Int(rect.height)
+        }
+        createWindow(request)
+        if let frame = state["frame"] as? String { window?.setFrame(NSRectFromString(frame), display: false) }
+        let date = ISO8601DateFormatter()
+        for item in items {
+            guard let session = item["session"] as? String, let value = item["url"] as? String,
+                  let url = hubURL(value) else { continue }
+            let slot = (item["slot"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let key = slot.map { hubKey(session: session, slot: $0) } ?? hubKey(session: session, url: url)
+            guard !tabs.contains(where: { $0.key == key }) else { continue }
+            let tab = HubTab(hub: self, key: key, session: session, url: url, title: item["title"] as? String ?? "")
+            tab.slot = slot
+            tab.group = (item["group"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            tab.display = item["display"] as? Bool ?? false
+            tab.seen = item["seen"] as? Bool ?? true
+            tab.movedByUser = item["movedByUser"] as? Bool ?? false
+            if let anchor = item["anchor"] as? [String: Any], let offset = anchor["offset"] as? Int {
+                tab.anchor = HubAnchor(section: anchor["section"] as? String, offset: offset)
+            }
+            if let text = item["publishedAt"] as? String, let when = date.date(from: text) { tab.publishedAt = when }
+            // A live tab's stream cannot be resumed: show it detached until its session opens it again.
+            var saved = HubTabStatus(rawValue: item["status"] as? String ?? "") ?? .detached
+            if item["live"] as? Bool == true && saved == .waiting { saved = .detached }
+            tab.restore(url: url, status: tab.display && saved == .waiting ? .shown : saved, grace: 90)
+            tabs.append(tab)
+            rows.append(.tab(hubTabID(key)))
+        }
+        guard !tabs.isEmpty else { window?.orderOut(nil); window = nil; return }
+        if let json = state["arrangement"] as? [String: Any], let saved = HubArrangement(json: json) { arrangement = saved }
+        layout()
+        for tab in tabs { tab.note = arrangement?.notes[hubTabID(tab.key)] }
+        let wanted = (state["selected"] as? String).flatMap { id in tabs.first { hubTabID($0.key) == id } } ?? tabs[0]
+        revealTab(wanted, activate: false)
+        window?.orderFront(nil)
+        if let sidebar = state["sidebar"] as? [String: Any] {
+            if let width = sidebar["width"] as? Double, width > 40 { sidebarWidth = CGFloat(width); split?.setPosition(sidebarWidth, ofDividerAt: 0) }
+            if sidebar["folded"] as? Bool == true { toggleSidebar(nil) }
+        }
+        writeStderr("[restore] \(tabs.count) tabs from \(statePath)")
+    }
+    /// Leaves for a restart: tabs stay saved and waiting clients get no result, so they reconnect.
+    func exitForRestart() {
+        guard !stopping else { return }
+        saveState()
+        stopping = true
+        acceptSource?.cancel(); close(listener)
+        for peer in peers.values { shutdown(peer.fd, SHUT_RDWR) }
+        unlink(dir + "/hub.sock")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { close(self.lock); exit(0) }
         window?.orderOut(nil)
     }
 }

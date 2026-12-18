@@ -103,7 +103,8 @@ for i, (name, result, code) in enumerate(cases):
 
     thread = threading.Thread(target=serve)
     thread.start()
-    env = dict(os.environ, TMPDIR=str(temp))
+    # No reconnect wait: these fake hubs answer once, then go away for good.
+    env = dict(os.environ, TMPDIR=str(temp), WEBVIEW_CLI_RECONNECT_SECONDS='0')
     session = 'agent "A" 日本語'
     args = ['--tab', '--url', 'https://example.com/path?q=1#fragment', '--session', session,
             '--title', 'Review', '--timeout', '17', '--width', '1200', '--height', '900']
@@ -528,5 +529,45 @@ for mode in ['file', 'socket', 'tty']:
         if writer is not None:
             writer.close()
 print('PASS: live regular-file/socket stdin forwards, EOF stays attached, tty skips with notice', flush=True)
+
+# A hub that restarts (EOF, no result) is reconnected to, and the same open is re-sent with reattach.
+temp = root / 'reconnect'
+directory = temp / f'wvcli-{os.getuid()}'
+directory.mkdir(parents=True, mode=0o700)
+sock_path = str(directory / 'hub.sock')
+received, failures = [], []
+
+def serve_restart():
+    try:
+        for answer in [None, {'type': 'result', 'status': 'completed', 'data': {'after': 'restart'}}]:
+            server = socket.socket(socket.AF_UNIX)
+            server.bind(sock_path)
+            server.listen(1)
+            server.settimeout(8)
+            connection, _ = server.accept()
+            with connection:
+                received.append(json.loads(connection.makefile('rb').readline()))
+                if answer is not None:
+                    connection.sendall((json.dumps(answer) + '\n').encode())
+            server.close()
+            os.unlink(sock_path)
+            if answer is None:
+                time.sleep(0.6)  # the restart gap: no socket at all
+    except Exception as error:
+        failures.append(error)
+
+import time
+thread = threading.Thread(target=serve_restart)
+thread.start()
+p = run(['--tab', '--url', 'https://example.com/r', '--session', 's'],
+        dict(os.environ, TMPDIR=str(temp), WEBVIEW_CLI_RECONNECT_SECONDS='5'))
+thread.join(9)
+assert not thread.is_alive() and not failures, failures
+assert p.returncode == 0, p
+assert json.loads(p.stdout) == {'status': 'completed', 'data': {'after': 'restart'}}, p
+assert len(received) == 2 and 'reattach' not in received[0] and received[1].pop('reattach') is True, received
+assert received[0] == received[1], received
+assert '[reconnected]' in p.stderr, p
+print('PASS: client survives a hub restart: reconnects, re-sends the open with reattach, gets the answer', flush=True)
 
 print('All hub non-GUI tests pass', flush=True)
