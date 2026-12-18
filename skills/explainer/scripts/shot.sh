@@ -5,7 +5,8 @@
 # Headless: with a webview-cli that has --snapshot, the page renders offscreen in the same WebKit engine,
 # nothing appears on screen and focus never moves. Older binaries fall back to a short-lived window
 # captured with screencapture -l (the window only, never the screen). The PNG is downscaled to 1x (sips),
-# and with node on PATH each inline classic script is compiled so syntax errors print with their line.
+# with node on PATH each inline classic script is compiled so syntax errors print with their line, and the
+# page outline is printed (section ids + h2s; sections unchanged since the last open are marked).
 set -uo pipefail
 dir="$(cd "${1:?usage: shot.sh <dir> [width] [height] [dark|light|anchor]}" && pwd)" || exit 3
 w="${2:-1100}"; h="${3:-860}"; hash="${4:-}"
@@ -55,3 +56,29 @@ JS
 fi
 grep -i '"status":"error"' "$log" || true
 rm -f "$log"
+
+# Outline: every <section id> with its <h2>, so a session reopening a page sees each section the reader
+# will see, including ones it did not touch. A section byte-identical to the one in .shown.html (the page
+# as the reader last saw it, written by open.sh) is marked: splice-style edits leave stale sections there.
+python3 -I - "$dir/index.html" "$dir/.shown.html" <<'PY' || true
+import html, re, sys
+def sections(path):
+    try: src = open(path, encoding="utf-8", errors="replace").read()
+    except OSError: return {}
+    out = {}
+    for m in re.finditer(r'<section\b[^>]*\bid\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</section>', src, re.S | re.I):
+        out.setdefault(m.group(1), m.group(2))
+    return out
+now, shown = sections(sys.argv[1]), sections(sys.argv[2])
+rows = [(i, b) for i, b in now.items() if i != "turns"]
+if rows:
+    print("sections (all shown to the reader; rewrite or delete any about work that is done):")
+    w = max(len(i) for i, _ in rows)
+    for i, body in rows:
+        h = re.search(r'<h2\b[^>]*>(.*?)</h2>', body, re.S | re.I)
+        title = " ".join(html.unescape(re.sub(r'<[^>]+>', '', h.group(1))).split()) if h else "(no h2)"
+        text = re.sub(r'<[^>]+>', '', re.sub(r'<h2\b.*?</h2>', '', body, flags=re.S | re.I)).strip()
+        # Only static text can go stale; an empty mount point (filled by Kit.*) is never marked.
+        mark = "   [unchanged since the reader last saw it: still true?]" if text and shown.get(i) == body else ""
+        print(f"  {i:<{w}}  {title}{mark}")
+PY
