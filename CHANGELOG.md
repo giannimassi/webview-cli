@@ -2,6 +2,12 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Explainer: `shot.sh` prints the page outline (each `<section id>` with its `<h2>`) and marks static sections unchanged since the reader last saw the page. SKILL.md asks the session to go through every outline line before a reopen and delete or rewrite sections about finished work, so a section left behind by splice-style edits no longer survives reopens.
+
 ## [0.6.8] — 2026-12-15
 
 ### Added
