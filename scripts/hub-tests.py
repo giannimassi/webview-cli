@@ -65,6 +65,7 @@ cases = [
     ('null', {'type': 'result', 'status': 'completed', 'data': None}, 0),
     ('shown', {'type': 'result', 'status': 'shown'}, 0),
     ('cancelled', {'type': 'result', 'status': 'cancelled'}, 1),
+    ('replaced', {'type': 'result', 'status': 'replaced'}, 1),
     ('timeout', {'type': 'result', 'status': 'timeout'}, 2),
     ('error', {'type': 'result', 'status': 'error', 'message': 'failed to load'}, 3),
     ('unknown', {'type': 'result', 'status': 'surprise'}, 3),
@@ -114,7 +115,7 @@ for i, (name, result, code) in enumerate(cases):
     assert p.returncode == code, (name, p)
     assert len(p.stdout.splitlines()) == 1, (name, p)
     output = json.loads(p.stdout)
-    if isinstance(result, dict) and result.get('type') == 'result' and result['status'] in ['completed', 'shown', 'cancelled', 'timeout', 'error']:
+    if isinstance(result, dict) and result.get('type') == 'result' and result['status'] in ['completed', 'shown', 'cancelled', 'replaced', 'timeout', 'error']:
         assert output == {k: v for k, v in result.items() if k != 'type'}, (name, output)
     else:
         assert output['status'] == 'error', (name, output)
