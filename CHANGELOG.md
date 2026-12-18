@@ -2,6 +2,16 @@
 
 All notable changes to webview-cli. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Shared window: a sidebar button in the title bar (and View > Toggle Sidebar, ⌃⌘S) folds the tab list so the selected tab fills the window, and brings it back at its previous width.
+
+### Fixed
+
+- Explainer tests: `open-replace-test.sh` writes its fake binary with printf instead of a heredoc, which could hang under Homebrew bash 5.3.
+
 ## [0.6.10] — 2026-12-18
 
 ### Fixed
